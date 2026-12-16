@@ -1,0 +1,6 @@
+{
+  "name": "Ashen Realm",
+  "description": "A dark fantasy 2D side-scrolling action RPG set in a ruined world consumed by the Ashen Decay.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
