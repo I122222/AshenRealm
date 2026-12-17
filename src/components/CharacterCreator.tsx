@@ -28,6 +28,17 @@ export const CharacterCreator: React.FC<CharacterCreatorProps> = ({
   });
   const [error, setError] = useState<string | null>(null);
 
+  React.useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onCancel]);
+
   const originInfo = getOriginBonus(config.origin);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -43,39 +54,39 @@ export const CharacterCreator: React.FC<CharacterCreatorProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-[#0b0c10]/95 p-4 md:p-8 overflow-y-auto"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-[#08090d]/95 p-4 md:p-8 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label="Warrior Creation"
     >
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-4xl rounded border border-stone-700/70 bg-[#12141c] p-6 md:p-8 shadow-2xl"
+        className="w-full max-w-4xl border-y sm:border border-stone-800 bg-[#0d0f14] p-6 md:p-8 shadow-2xl"
       >
-        <div className="flex items-center justify-between border-b border-stone-800 pb-4 mb-6">
+        <div className="flex items-center justify-between border-b border-stone-800/90 pb-4 mb-6">
           <div>
             <h2 className="font-display text-2xl font-bold tracking-wide text-stone-100">
               Forge Your Guardian
             </h2>
-            <p className="text-sm text-stone-400">
+            <p className="text-sm text-stone-300">
               Shape the fallen sentinel awakening in Ashen Village.
             </p>
           </div>
           <button
             type="button"
             onClick={onCancel}
-            className="flex items-center gap-2 rounded border border-stone-700 bg-stone-900/80 px-4 py-2 text-xs font-medium text-stone-300 hover:border-stone-500 hover:text-white cursor-pointer"
+            className="flex items-center gap-2 border-b border-stone-700 px-3 py-1.5 text-xs font-medium text-stone-300 hover:border-amber-400 hover:text-white cursor-pointer whitespace-nowrap"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Back</span>
+            <span>Back [Esc]</span>
           </button>
         </div>
 
         <div className="grid grid-cols-1 gap-8 md:grid-cols-12">
           {/* Live SVG Character Preview */}
-          <div className="md:col-span-5 flex flex-col items-center justify-between rounded border border-stone-800 bg-[#0d0f15] p-6">
+          <div className="md:col-span-5 flex flex-col items-center justify-between md:border-r border-stone-800/80 md:pr-6 py-2">
             <div className="text-center">
-              <span className="text-xs uppercase tracking-widest text-amber-500 font-semibold">
+              <span className="text-xs uppercase tracking-widest text-amber-400 font-semibold">
                 {originInfo.label}
               </span>
               <h3 className="font-display text-xl text-stone-100 mt-1">
@@ -132,7 +143,7 @@ export const CharacterCreator: React.FC<CharacterCreatorProps> = ({
               <rect x="91" y="83" width="6" height="15" fill="#b45309" />
             </svg>
 
-            <div className="w-full border-t border-stone-800 pt-3 text-xs text-stone-400 flex items-center justify-between font-mono-nums">
+            <div className="w-full border-t border-stone-800/80 pt-3 text-xs text-stone-300 flex items-center justify-between font-mono-nums">
               <span>HP +{originInfo.hpBonus}</span>
               <span>Stamina +{originInfo.staminaBonus}</span>
               <span>ATK +{originInfo.damageBonus}</span>
@@ -144,7 +155,7 @@ export const CharacterCreator: React.FC<CharacterCreatorProps> = ({
             <div>
               <label
                 htmlFor="guardian-name"
-                className="block text-xs font-semibold uppercase tracking-wider text-stone-400 mb-1.5"
+                className="block text-xs font-semibold uppercase tracking-wider text-stone-300 mb-1.5"
               >
                 Guardian Name
               </label>
@@ -157,17 +168,17 @@ export const CharacterCreator: React.FC<CharacterCreatorProps> = ({
                   setConfig({ ...config, name: e.target.value });
                   if (error) setError(null);
                 }}
-                className="w-full rounded border border-stone-700 bg-[#0b0c10] px-3.5 py-2.5 text-sm text-stone-100 focus:border-amber-500 focus:outline-none"
+                className="w-full border-b border-stone-700 bg-[#090a0e] px-3.5 py-2.5 text-sm text-stone-100 focus:border-amber-500 focus:outline-none"
                 placeholder="Enter warrior name..."
               />
               {error && <p className="mt-1.5 text-xs text-red-400">{error}</p>}
             </div>
 
             <div>
-              <span className="block text-xs font-semibold uppercase tracking-wider text-stone-400 mb-2">
+              <span className="block text-xs font-semibold uppercase tracking-wider text-stone-300 mb-2">
                 Origin Oath
               </span>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {ORIGINS.map((orig) => {
                   const info = getOriginBonus(orig);
                   const active = config.origin === orig;
@@ -176,14 +187,14 @@ export const CharacterCreator: React.FC<CharacterCreatorProps> = ({
                       key={orig}
                       type="button"
                       onClick={() => setConfig({ ...config, origin: orig })}
-                      className={`rounded border p-3 text-left transition-colors cursor-pointer ${
+                      className={`border-l-2 p-2.5 text-left transition-colors cursor-pointer ${
                         active
-                          ? 'border-amber-500 bg-amber-950/30 text-stone-100'
-                          : 'border-stone-800 bg-[#0d0f15] text-stone-400 hover:border-stone-600'
+                          ? 'border-amber-400 bg-amber-950/30 text-stone-100'
+                          : 'border-stone-700 bg-[#0a0c10] text-stone-300 hover:border-stone-500'
                       }`}
                     >
                       <div className="text-xs font-semibold text-stone-100">{info.label}</div>
-                      <div className="mt-1 text-[11px] leading-snug text-stone-400">
+                      <div className="mt-1 text-[11px] leading-snug text-stone-300">
                         {info.tagline}
                       </div>
                     </button>
@@ -194,7 +205,7 @@ export const CharacterCreator: React.FC<CharacterCreatorProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <span className="block text-xs font-semibold uppercase tracking-wider text-stone-400 mb-2">
+                <span className="block text-xs font-semibold uppercase tracking-wider text-stone-300 mb-2">
                   Cloak Dye
                 </span>
                 <div className="flex flex-wrap gap-2">
@@ -204,7 +215,7 @@ export const CharacterCreator: React.FC<CharacterCreatorProps> = ({
                       type="button"
                       aria-label={`Cloak ${sw.name}`}
                       onClick={() => setConfig({ ...config, cloakColor: sw.hex })}
-                      className={`h-8 w-8 rounded border-2 transition-transform cursor-pointer ${
+                      className={`h-8 w-8 border-2 transition-transform cursor-pointer ${
                         config.cloakColor === sw.hex
                           ? 'border-amber-400 scale-110'
                           : 'border-stone-700'
@@ -216,7 +227,7 @@ export const CharacterCreator: React.FC<CharacterCreatorProps> = ({
               </div>
 
               <div>
-                <span className="block text-xs font-semibold uppercase tracking-wider text-stone-400 mb-2">
+                <span className="block text-xs font-semibold uppercase tracking-wider text-stone-300 mb-2">
                   Armor Finish
                 </span>
                 <div className="flex flex-wrap gap-2">
@@ -226,7 +237,7 @@ export const CharacterCreator: React.FC<CharacterCreatorProps> = ({
                       type="button"
                       aria-label={`Armor ${sw.name}`}
                       onClick={() => setConfig({ ...config, armorTint: sw.hex })}
-                      className={`h-8 w-8 rounded border-2 transition-transform cursor-pointer ${
+                      className={`h-8 w-8 border-2 transition-transform cursor-pointer ${
                         config.armorTint === sw.hex
                           ? 'border-amber-400 scale-110'
                           : 'border-stone-700'
@@ -239,7 +250,7 @@ export const CharacterCreator: React.FC<CharacterCreatorProps> = ({
             </div>
 
             <div>
-              <span className="block text-xs font-semibold uppercase tracking-wider text-stone-400 mb-2">
+              <span className="block text-xs font-semibold uppercase tracking-wider text-stone-300 mb-2">
                 Helm Silhouette
               </span>
               <div className="flex flex-wrap gap-2">
@@ -248,10 +259,10 @@ export const CharacterCreator: React.FC<CharacterCreatorProps> = ({
                     key={h.id}
                     type="button"
                     onClick={() => setConfig({ ...config, helmStyle: h.id })}
-                    className={`flex items-center gap-1.5 rounded border px-3.5 py-2 text-xs font-medium cursor-pointer ${
+                    className={`flex items-center gap-1.5 border-b-2 px-3.5 py-2 text-xs font-medium cursor-pointer whitespace-nowrap ${
                       config.helmStyle === h.id
-                        ? 'border-amber-500 bg-amber-950/35 text-amber-200'
-                        : 'border-stone-800 bg-[#0d0f15] text-stone-300 hover:border-stone-600'
+                        ? 'border-amber-400 bg-amber-950/25 text-amber-200'
+                        : 'border-stone-800 text-stone-300 hover:border-stone-500 hover:text-white'
                     }`}
                   >
                     <Shield className="h-3.5 w-3.5" aria-hidden="true" />
@@ -265,7 +276,7 @@ export const CharacterCreator: React.FC<CharacterCreatorProps> = ({
               <button
                 type="submit"
                 data-start="true"
-                className="flex items-center gap-2.5 rounded border border-amber-500/80 bg-amber-700 px-7 py-3 text-sm font-semibold tracking-wider text-stone-50 hover:bg-amber-600 focus-visible:outline-2 focus-visible:outline-amber-400 cursor-pointer"
+                className="flex items-center gap-2.5 border border-amber-500/80 bg-amber-700 px-7 py-3 text-sm font-semibold tracking-wider text-stone-50 hover:bg-amber-600 focus-visible:outline-2 focus-visible:outline-amber-400 cursor-pointer whitespace-nowrap"
               >
                 <Sword className="h-4 w-4" aria-hidden="true" />
                 <span>Enter the Realm</span>

@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Anchor,
   Backpack,
   BookOpen,
   Bug,
   Camera,
+  ChevronDown,
+  ChevronRight,
   Map as MapIcon,
   Play,
   RotateCcw,
@@ -144,139 +146,88 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
 }) => {
   const [rebindingKey, setRebindingKey] = useState<ActionKey | null>(null);
   const [bestiaryFilter, setBestiaryFilter] = useState<'all' | 'Opening Chapter' | 'Whispering Forest'>('all');
-  const stats = computeEffectiveStats(
-    save.character.origin,
-    save.attributes,
-    save.skills,
-    save.equippedWeaponId,
-    save.equippedArmorId,
-    save.equippedRelicId,
-    save.upgrades,
-    save.absorbedAbilities
+  const [selectedBestiaryId, setSelectedBestiaryId] = useState<string>('hollow');
+  const [debugOpen, setDebugOpen] = useState(false);
+
+  const stats = useMemo(
+    () =>
+      computeEffectiveStats(
+        save.character.origin,
+        save.attributes,
+        save.skills,
+        save.equippedWeaponId,
+        save.equippedArmorId,
+        save.equippedRelicId,
+        save.upgrades,
+        save.absorbedAbilities
+      ),
+    [
+      save.character.origin,
+      save.attributes,
+      save.skills,
+      save.equippedWeaponId,
+      save.equippedArmorId,
+      save.equippedRelicId,
+      save.upgrades,
+      save.absorbedAbilities,
+    ]
   );
-  const resolveInfo = getResolveTitle(save.resolve);
 
-  // Focused Pause Card
-  if (mode === 'paused') {
-    return (
-      <div
-        className="fixed inset-0 z-40 flex items-center justify-center bg-[#0b0c10]/82 p-4"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Game Paused"
-      >
-        <div className="w-full max-w-md rounded border border-stone-700/80 bg-[#12141c] p-6 shadow-2xl">
-          <h2 className="font-display text-2xl font-bold tracking-wider text-stone-100 text-center">
-            Paused
-          </h2>
-          <p className="mt-1 text-center text-xs text-stone-400">
-            {save.character.name} · Level {save.level} · {hud?.zoneName ?? 'Ashen Village'}
-          </p>
+  const resolveInfo = useMemo(() => getResolveTitle(save.resolve), [save.resolve]);
 
-          <div className="my-5 grid grid-cols-3 gap-2 rounded border border-stone-800 bg-[#0d0f15] p-3 text-center font-mono-nums text-xs">
-            <div>
-              <div className="text-stone-400">HP</div>
-              <div className="font-semibold text-stone-100">
-                {hud?.hp ?? stats.maxHp}/{stats.maxHp}
-              </div>
-            </div>
-            <div>
-              <div className="text-stone-400">Ash Shards</div>
-              <div className="font-semibold text-amber-300">{save.ashShards}</div>
-            </div>
-            <div title={`${resolveInfo.label} (${save.resolve}/100) — Affects dialogue, rewards & endings`}>
-              <div className="text-stone-400">Resolve</div>
-              <div className="font-semibold text-sky-300">{save.resolve}</div>
-            </div>
-          </div>
+  const tabs: { id: MenuTab; label: string; icon: React.ReactNode }[] = useMemo(
+    () =>
+      mode === 'title_settings'
+        ? [{ id: 'settings', label: 'Settings', icon: <Settings className="h-3.5 w-3.5" /> }]
+        : [
+            { id: 'inventory', label: 'Inventory', icon: <Backpack className="h-3.5 w-3.5" /> },
+            { id: 'skills', label: 'Skill Tree', icon: <Sparkles className="h-3.5 w-3.5" /> },
+            { id: 'abilities', label: 'Abilities', icon: <Anchor className="h-3.5 w-3.5" /> },
+            { id: 'bestiary', label: 'Bestiary', icon: <Skull className="h-3.5 w-3.5" /> },
+            { id: 'map', label: 'World Map', icon: <MapIcon className="h-3.5 w-3.5" /> },
+            { id: 'quests', label: 'Quests & Lore', icon: <BookOpen className="h-3.5 w-3.5" /> },
+            { id: 'settings', label: 'Settings', icon: <Settings className="h-3.5 w-3.5" /> },
+          ],
+    [mode]
+  );
 
-          <div className="flex flex-col gap-2.5">
-            <button
-              type="button"
-              onClick={onResume}
-              className="flex items-center justify-center gap-2 rounded border border-amber-500/80 bg-amber-700 py-2.5 text-sm font-semibold text-stone-50 hover:bg-amber-600 cursor-pointer"
-            >
-              <Play className="h-4 w-4" aria-hidden="true" />
-              <span>Resume</span>
-            </button>
+  // Menu Input Safety: capture Q/E and 1-7 navigation cleanly without leaking to gameplay
+  useEffect(() => {
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (rebindingKey !== null) return;
+      const tag = (ev.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (mode === 'title_settings') {
+        if (ev.code === 'Escape') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          onResume();
+        }
+        return;
+      }
 
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => onChangeTab('inventory')}
-                className="rounded border border-stone-700 bg-[#171a24] py-2.5 text-xs font-medium text-stone-200 hover:border-amber-600/60 cursor-pointer"
-              >
-                Inventory &amp; Skills
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeTab('abilities')}
-                className="rounded border border-stone-700 bg-[#171a24] py-2.5 text-xs font-medium text-stone-200 hover:border-teal-500/70 cursor-pointer"
-              >
-                Abilities
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeTab('bestiary')}
-                className="rounded border border-stone-700 bg-[#171a24] py-2.5 text-xs font-medium text-stone-200 hover:border-amber-600/60 cursor-pointer"
-              >
-                Bestiary
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeTab('map')}
-                className="rounded border border-stone-700 bg-[#171a24] py-2.5 text-xs font-medium text-stone-200 hover:border-amber-600/60 cursor-pointer"
-              >
-                World Map
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeTab('quests')}
-                className="rounded border border-stone-700 bg-[#171a24] py-2.5 text-xs font-medium text-stone-200 hover:border-sky-500/70 cursor-pointer"
-              >
-                Quests &amp; Resolve
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeTab('settings')}
-                className="rounded border border-stone-700 bg-[#171a24] py-2.5 text-xs font-medium text-stone-200 hover:border-amber-600/60 cursor-pointer"
-              >
-                Settings &amp; Debug
-              </button>
-            </div>
+      if (ev.code === 'KeyQ' || ev.code === 'KeyE') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const curIdx = tabs.findIndex((t) => t.id === activeTab);
+        const dir = ev.code === 'KeyE' ? 1 : -1;
+        const nextIdx = (curIdx + dir + tabs.length) % tabs.length;
+        onChangeTab(tabs[nextIdx].id);
+        return;
+      }
 
-            <button
-              type="button"
-              onClick={onEnterPhotoMode}
-              className="flex items-center justify-center gap-1.5 rounded border border-stone-700 bg-[#171a24] py-2 text-xs font-medium text-stone-200 hover:border-stone-500 cursor-pointer"
-            >
-              <Camera className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-              <span>Photo Mode</span>
-            </button>
-
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              <button
-                type="button"
-                onClick={onRestartAtShrine}
-                className="flex items-center justify-center gap-1.5 rounded border border-stone-800 bg-[#0d0f15] py-2 text-xs font-medium text-stone-300 hover:border-stone-600 cursor-pointer"
-              >
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Respawn at Shrine</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onReturnTitle}
-                className="rounded border border-stone-800 bg-[#0d0f15] py-2 text-xs font-medium text-stone-400 hover:text-stone-200 cursor-pointer"
-              >
-                Return to Title
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
+      if (ev.code.startsWith('Digit')) {
+        const num = Number(ev.code.slice(5));
+        if (num >= 1 && num <= tabs.length) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          onChangeTab(tabs[num - 1].id);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [activeTab, mode, onChangeTab, onResume, rebindingKey, tabs]);
 
   const handleBindKey = (action: ActionKey) => {
     setRebindingKey(action);
@@ -296,70 +247,92 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
     window.addEventListener('keydown', listener, true);
   };
 
-  const tabs: { id: MenuTab; label: string; icon: React.ReactNode }[] =
-    mode === 'title_settings'
-      ? [{ id: 'settings', label: 'Settings', icon: <Settings className="h-3.5 w-3.5" /> }]
-      : [
-          { id: 'inventory', label: 'Inventory', icon: <Backpack className="h-3.5 w-3.5" /> },
-          { id: 'skills', label: 'Skill Tree', icon: <Sparkles className="h-3.5 w-3.5" /> },
-          { id: 'abilities', label: 'Abilities', icon: <Anchor className="h-3.5 w-3.5" /> },
-          { id: 'bestiary', label: 'Bestiary', icon: <Skull className="h-3.5 w-3.5" /> },
-          { id: 'map', label: 'World Map', icon: <MapIcon className="h-3.5 w-3.5" /> },
-          { id: 'quests', label: 'Quests & Lore', icon: <BookOpen className="h-3.5 w-3.5" /> },
-          { id: 'settings', label: 'Settings', icon: <Settings className="h-3.5 w-3.5" /> },
-        ];
+  const unlockedEquip = useMemo(
+    () =>
+      save.unlockedItemIds
+        .map((id) => ITEM_CATALOG[id])
+        .filter((it) => it && it.category !== 'lore'),
+    [save.unlockedItemIds]
+  );
 
-  const unlockedEquip = save.unlockedItemIds
-    .map((id) => ITEM_CATALOG[id])
-    .filter((it) => it && it.category !== 'lore');
-  const unlockedLore = save.unlockedItemIds
-    .map((id) => ITEM_CATALOG[id])
-    .filter((it) => it && it.category === 'lore');
-  const totalLoreCount = Object.values(ITEM_CATALOG).filter((it) => it.category === 'lore').length;
-  const visibleAbilities = ABILITY_CATALOG.filter((ab) => {
-    if (ab.unlockRequirement === 'grapple') return save.hasSpiritGrapple;
-    if (ab.unlockRequirement === 'antidote') {
-      return (
-        save.miraAntidoteUnlocked ||
-        save.antidoteCharges > 0 ||
-        save.villageNorthGateOpen ||
-        save.bestiarySeen.includes('sporecaster')
-      );
-    }
-    return true;
-  });
+  const unlockedLore = useMemo(
+    () =>
+      save.unlockedItemIds
+        .map((id) => ITEM_CATALOG[id])
+        .filter((it) => it && it.category === 'lore'),
+    [save.unlockedItemIds]
+  );
+
+  const totalLoreCount = useMemo(
+    () => Object.values(ITEM_CATALOG).filter((it) => it.category === 'lore').length,
+    []
+  );
+
+  const visibleAbilities = useMemo(
+    () =>
+      ABILITY_CATALOG.filter((ab) => {
+        if (ab.unlockRequirement === 'grapple') return save.hasSpiritGrapple;
+        if (ab.unlockRequirement === 'antidote') {
+          return (
+            save.miraAntidoteUnlocked ||
+            save.antidoteCharges > 0 ||
+            save.villageNorthGateOpen ||
+            save.bestiarySeen.includes('sporecaster')
+          );
+        }
+        return true;
+      }),
+    [save.antidoteCharges, save.bestiarySeen, save.hasSpiritGrapple, save.miraAntidoteUnlocked, save.villageNorthGateOpen]
+  );
+
+  const filteredBestiary = useMemo(
+    () =>
+      BESTIARY_CATALOG.filter(
+        (entry) => bestiaryFilter === 'all' || entry.region === bestiaryFilter
+      ),
+    [bestiaryFilter]
+  );
+
+  const activeBestiaryEntry =
+    filteredBestiary.find((b) => b.id === selectedBestiaryId) ?? filteredBestiary[0];
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-[#0b0c10]/88 p-4 md:p-8"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-[#08090d]/90 p-2 sm:p-4 md:p-7"
       role="dialog"
       aria-modal="true"
-      aria-label="Character and World Menu"
+      aria-label={mode === 'title_settings' ? 'Settings' : 'Pause and Codex'}
     >
-      <div className="flex h-full max-h-[700px] w-full max-w-5xl flex-col rounded border border-stone-700/80 bg-[#12141c] shadow-2xl overflow-hidden">
-        {/* Header & Tabs */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-800 px-5 py-3.5 bg-[#0e1017]">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {tabs.map((t) => {
+      <div className="flex h-full max-h-[720px] w-full max-w-6xl flex-col border-y sm:border border-stone-800 bg-[#0d0f14] shadow-2xl overflow-hidden">
+        {/* Top Navigation Rail */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-800/90 px-4 sm:px-6 py-3 bg-[#0a0c10]">
+          <div className="flex flex-wrap items-center gap-1">
+            {tabs.map((t, idx) => {
               const needsVisit =
                 save.tutorialStep === 'open_menus' &&
                 (t.id === 'inventory' || t.id === 'skills' || t.id === 'map' || t.id === 'quests') &&
                 !save.tutorialMenusVisited[t.id];
+              const isActive = activeTab === t.id;
               return (
                 <button
                   key={t.id}
                   type="button"
                   onClick={() => onChangeTab(t.id)}
-                  className={`flex items-center gap-1.5 rounded px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    activeTab === t.id
-                      ? 'bg-amber-700 text-stone-50'
+                  className={`flex items-center gap-1.5 border-b-2 px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    isActive
+                      ? 'border-amber-400 text-amber-200'
                       : needsVisit
-                      ? 'border border-amber-500/70 bg-amber-950/30 text-amber-200 hover:bg-amber-900/40'
-                      : 'text-stone-400 hover:bg-stone-800 hover:text-stone-100'
+                      ? 'border-amber-500/70 text-amber-200 hover:text-white'
+                      : 'border-transparent text-stone-400 hover:text-stone-100'
                   }`}
                 >
                   {t.icon}
                   <span>{t.label}</span>
+                  {mode !== 'title_settings' && (
+                    <span className="hidden lg:inline text-[10px] font-mono-nums text-stone-400">
+                      {idx + 1}
+                    </span>
+                  )}
                   {needsVisit && (
                     <span className="h-1.5 w-1.5 rounded-full bg-amber-400" aria-hidden="true" />
                   )}
@@ -369,70 +342,146 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
           </div>
 
           <div className="flex items-center gap-4">
-            <span className="font-mono-nums text-xs font-semibold text-amber-300">
-              {save.ashShards} Ash Shards · Lv.{save.level}
-            </span>
+            {mode !== 'title_settings' && (
+              <span className="hidden sm:inline font-mono-nums text-xs font-semibold text-amber-300">
+                {save.ashShards} Shards · Lv.{save.level}
+              </span>
+            )}
             <button
               type="button"
               aria-label="Close Menu"
               onClick={onResume}
-              className="flex h-8 w-8 items-center justify-center rounded border border-stone-700 bg-stone-900 text-stone-300 hover:border-amber-500 hover:text-white cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center border border-stone-800 text-stone-300 hover:border-amber-500 hover:text-white cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
         </div>
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 md:p-6">
-          {activeTab === 'inventory' && (
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
-              <div className="md:col-span-4 space-y-4">
-                <div className="rounded border border-stone-800 bg-[#0d0f15] p-4">
-                  <h3 className="font-display text-base font-bold text-stone-100 mb-3">
+        {/* Main Split Body: Slim Pause Quick-Actions Rail + Active Codex View */}
+        <div className="flex flex-1 min-h-0 flex-col md:flex-row">
+          {mode !== 'title_settings' && (
+            <aside className="flex md:w-56 shrink-0 flex-row md:flex-col justify-between gap-3 border-b md:border-b-0 md:border-r border-stone-800/90 bg-[#0a0c10]/60 px-4 py-3 md:py-5 overflow-x-auto">
+              <div className="flex md:flex-col items-center md:items-stretch gap-3 min-w-0">
+                <div className="hidden md:block pb-3 border-b border-stone-800/80">
+                  <div className="font-display text-base font-bold text-stone-100 truncate">
                     {save.character.name}
-                  </h3>
-                  <div className="space-y-2 text-xs font-mono-nums">
-                    <div className="flex justify-between text-stone-300">
-                      <span>Max Health</span>
+                  </div>
+                  <div className="text-[11px] text-stone-400 truncate">
+                    {hud?.zoneName ?? 'Ashen Village'}
+                  </div>
+                  <div className="mt-2.5 space-y-1 text-xs font-mono-nums">
+                    <div className="flex justify-between text-stone-200">
+                      <span className="text-stone-400">HP</span>
+                      <span>
+                        {hud?.hp ?? stats.maxHp}/{stats.maxHp}
+                      </span>
+                    </div>
+                    <div
+                      className="flex justify-between text-stone-200"
+                      title={`${resolveInfo.label} (${save.resolve}/100)`}
+                    >
+                      <span className="text-stone-400">Resolve</span>
+                      <span
+                        className={
+                          resolveInfo.tone === 'mercy'
+                            ? 'text-sky-300'
+                            : resolveInfo.tone === 'ash'
+                            ? 'text-red-300'
+                            : 'text-amber-300'
+                        }
+                      >
+                        {save.resolve}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onResume}
+                  className="flex items-center justify-center md:justify-start gap-2 border-l-2 border-amber-400 bg-amber-950/35 px-3 py-2 text-xs font-semibold text-amber-100 hover:bg-amber-900/45 cursor-pointer whitespace-nowrap"
+                >
+                  <Play className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                  <span>Resume [Esc]</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onEnterPhotoMode}
+                  className="flex items-center justify-center md:justify-start gap-2 px-3 py-1.5 text-xs font-medium text-stone-300 hover:text-amber-200 cursor-pointer whitespace-nowrap"
+                >
+                  <Camera className="h-3.5 w-3.5 text-stone-400" aria-hidden="true" />
+                  <span>Photo Mode</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onRestartAtShrine}
+                  className="flex items-center justify-center md:justify-start gap-2 px-3 py-1.5 text-xs font-medium text-stone-300 hover:text-amber-200 cursor-pointer whitespace-nowrap"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 text-stone-400" aria-hidden="true" />
+                  <span>Respawn at Shrine</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onReturnTitle}
+                  className="flex items-center justify-center md:justify-start gap-2 px-3 py-1.5 text-xs font-medium text-stone-400 hover:text-stone-100 cursor-pointer whitespace-nowrap"
+                >
+                  <span>Return to Title</span>
+                </button>
+              </div>
+
+              <div className="hidden md:block pt-3 border-t border-stone-800/80 text-[11px] text-stone-400">
+                Q / E or 1–7 to switch tabs
+              </div>
+            </aside>
+          )}
+
+          {/* Active Codex Panel */}
+          <div className="flex-1 overflow-y-auto p-5 md:p-6">
+            {activeTab === 'inventory' && (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <div className="lg:col-span-4 space-y-5">
+                  <div className="border-l-2 border-amber-500/70 pl-4 space-y-2 text-xs font-mono-nums">
+                    <h3 className="font-display text-sm font-bold text-stone-100 mb-2">
+                      Combat Attributes
+                    </h3>
+                    <div className="flex justify-between text-stone-200">
+                      <span className="text-stone-400">Max Vitality</span>
                       <span>{stats.maxHp}</span>
                     </div>
-                    <div className="flex justify-between text-stone-300">
-                      <span>Attack Power</span>
+                    <div className="flex justify-between text-stone-200">
+                      <span className="text-stone-400">Attack Power</span>
                       <span>{stats.baseDamage}</span>
                     </div>
-                    <div className="flex justify-between text-stone-300">
-                      <span>Critical Chance</span>
+                    <div className="flex justify-between text-stone-200">
+                      <span className="text-stone-400">Critical Chance</span>
                       <span>{Math.round(stats.critChance * 100)}%</span>
                     </div>
-                    <div className="flex justify-between text-stone-300">
-                      <span>Defense</span>
+                    <div className="flex justify-between text-stone-200">
+                      <span className="text-stone-400">Defense</span>
                       <span>{stats.defense}</span>
                     </div>
-                    <div className="flex justify-between text-stone-300">
-                      <span>Parry Window</span>
+                    <div className="flex justify-between text-stone-200">
+                      <span className="text-stone-400">Parry Window</span>
                       <span>{Math.round(stats.parryWindow * 1000)}ms</span>
                     </div>
-                    <div className="flex justify-between text-stone-300">
-                      <span>Healing Flasks</span>
+                    <div className="flex justify-between text-stone-200">
+                      <span className="text-stone-400">Healing Flasks</span>
                       <span>
                         {stats.maxFlasks} ({stats.flaskHealAmount} HP)
                       </span>
                     </div>
                     {stats.poisonResist > 0 && (
-                      <div
-                        className="flex justify-between text-emerald-300"
-                        title="Slows Blighted Mire Poison buildup & reduces spore damage"
-                      >
-                        <span>Poison Resistance</span>
+                      <div className="flex justify-between text-emerald-300">
+                        <span>Poison Resist</span>
                         <span>{Math.round(stats.poisonResist * 100)}%</span>
                       </div>
                     )}
-                    <div
-                      className="flex justify-between border-t border-stone-800 pt-2 text-stone-200"
-                      title="Resolve shifts toward Mercy when sparing bosses/foes, or Ash when absorbing them."
-                    >
-                      <span>Resolve</span>
+                    <div className="flex justify-between border-t border-stone-800/80 pt-2">
+                      <span className="text-stone-400">Resolve</span>
                       <span
                         className={
                           resolveInfo.tone === 'mercy'
@@ -446,423 +495,421 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                       </span>
                     </div>
                   </div>
+
+                  {save.absorbedAbilities.length > 0 && (
+                    <div className="border-l-2 border-red-500/70 pl-4 space-y-2">
+                      <h4 className="text-xs font-semibold uppercase tracking-wider text-red-300">
+                        Absorbed Embers
+                      </h4>
+                      {save.absorbedAbilities.map((abId) => (
+                        <div key={abId} className="text-xs">
+                          <div className="font-semibold text-stone-100">
+                            {ABSORBED_ABILITY_INFO[abId].name}
+                          </div>
+                          <div className="text-stone-400">
+                            {ABSORBED_ABILITY_INFO[abId].description}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
-                {save.absorbedAbilities.length > 0 && (
-                  <div className="rounded border border-red-900/60 bg-red-950/20 p-4 space-y-2">
-                    <h4 className="text-xs font-semibold uppercase tracking-wider text-red-300">
-                      Absorbed Boss Embers
-                    </h4>
-                    {save.absorbedAbilities.map((abId) => (
-                      <div key={abId} className="text-xs">
-                        <div className="font-semibold text-stone-100">
-                          {ABSORBED_ABILITY_INFO[abId].name}
-                        </div>
-                        <div className="text-stone-400">
-                          {ABSORBED_ABILITY_INFO[abId].description}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="md:col-span-8 space-y-3">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-400">
-                  Weapons, Armor &amp; Relics
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {unlockedEquip.map((item) => {
-                    const equipped =
-                      save.equippedWeaponId === item.id ||
-                      save.equippedArmorId === item.id ||
-                      save.equippedRelicId === item.id;
-                    return (
-                      <div
-                        key={item.id}
-                        title={`${item.name} — ${item.description}`}
-                        className={`rounded border p-3.5 flex flex-col justify-between gap-3 ${
-                          equipped
-                            ? 'border-amber-500/80 bg-amber-950/20'
-                            : 'border-stone-800 bg-[#0d0f15]'
-                        }`}
-                      >
-                        <div>
-                          <div className="flex items-center justify-between">
-                            <span className="text-sm font-semibold text-stone-100">
-                              {item.name}
-                            </span>
-                            <span className="text-[11px] uppercase text-amber-400">
-                              {item.category}
-                            </span>
+                <div className="lg:col-span-8 space-y-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-400 mb-3">
+                    Arms, Vestments &amp; Relics
+                  </h3>
+                  <div className="divide-y divide-stone-800/80">
+                    {unlockedEquip.map((item) => {
+                      const equipped =
+                        save.equippedWeaponId === item.id ||
+                        save.equippedArmorId === item.id ||
+                        save.equippedRelicId === item.id;
+                      return (
+                        <div
+                          key={item.id}
+                          className={`flex flex-wrap items-center justify-between gap-3 py-3 pl-3 ${
+                            equipped ? 'border-l-2 border-amber-400 bg-amber-950/15' : 'border-l-2 border-transparent'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm font-semibold text-stone-100">
+                                {item.name}
+                              </span>
+                              <span className="text-[10px] uppercase tracking-wider text-amber-400">
+                                {item.category}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-xs text-stone-400">{item.description}</p>
+                            <div className="mt-1 text-[11px] font-mono-nums text-stone-300">
+                              {item.attackBonus ? `+${item.attackBonus} ATK ` : ''}
+                              {item.defenseBonus ? `+${item.defenseBonus} DEF ` : ''}
+                              {item.maxHpBonus ? `+${item.maxHpBonus} HP ` : ''}
+                              {item.staminaRegenBonus ? `+${item.staminaRegenBonus} STM/s` : ''}
+                            </div>
                           </div>
-                          <p className="mt-1 text-xs text-stone-400">{item.description}</p>
-                        </div>
-
-                        <div className="flex items-center justify-between border-t border-stone-800/80 pt-2">
-                          <span className="text-[11px] font-mono-nums text-stone-300">
-                            {item.attackBonus ? `+${item.attackBonus} ATK ` : ''}
-                            {item.defenseBonus ? `+${item.defenseBonus} DEF ` : ''}
-                            {item.maxHpBonus ? `+${item.maxHpBonus} HP ` : ''}
-                            {item.staminaRegenBonus ? `+${item.staminaRegenBonus} STM/s` : ''}
-                          </span>
                           <button
                             type="button"
                             disabled={equipped}
                             onClick={() => onEquipItem(item.id)}
-                            className={`rounded px-3 py-1 text-xs font-semibold ${
+                            className={`px-3.5 py-1.5 text-xs font-semibold ${
                               equipped
-                                ? 'bg-stone-800 text-amber-300 cursor-default'
-                                : 'bg-amber-700 text-stone-50 hover:bg-amber-600 cursor-pointer'
+                                ? 'text-amber-300 cursor-default'
+                                : 'border border-amber-600/80 bg-amber-800/80 text-stone-50 hover:bg-amber-700 cursor-pointer'
                             }`}
                           >
                             {equipped ? 'Equipped' : 'Equip'}
                           </button>
                         </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'skills' && (
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-stone-800/80 mb-4">
+                  <div>
+                    <h3 className="font-display text-lg font-bold text-stone-100">
+                      Ashen Skill Tree
+                    </h3>
+                    <p className="text-xs text-stone-400">
+                      Channel Ash Shards into steel, mobility, and ember arts.
+                    </p>
+                  </div>
+                  <span className="font-mono-nums text-sm font-semibold text-amber-300">
+                    {save.ashShards} Ash Shards
+                  </span>
+                </div>
+
+                <div className="divide-y divide-stone-800/80">
+                  {SKILL_TREE_NODES.map((node) => {
+                    const rank = save.skills[node.id] ?? 0;
+                    const check = canUnlockSkill(node.id, save.skills, save.ashShards);
+                    return (
+                      <div
+                        key={node.id}
+                        className="flex flex-wrap items-center justify-between gap-4 py-3.5"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2.5">
+                            <h4 className="font-display text-sm font-bold text-stone-100">
+                              {node.name}
+                            </h4>
+                            <span className="text-[11px] uppercase tracking-wider text-amber-400">
+                              {node.category}
+                            </span>
+                            <span className="font-mono-nums text-xs text-stone-300">
+                              Rank {rank}/{node.maxRank}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-xs text-stone-300">{node.summary}</p>
+                          <p className="mt-0.5 text-[11px] text-emerald-300">
+                            {node.effectPerRank}
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={!check.ok}
+                          onClick={() => onUnlockSkill(node.id)}
+                          className={`min-w-[145px] border px-3.5 py-2 text-xs font-semibold transition-colors ${
+                            check.cost === null
+                              ? 'border-emerald-700/60 text-emerald-300 cursor-default'
+                              : check.ok
+                              ? 'border-amber-500/80 bg-amber-700 text-stone-50 hover:bg-amber-600 cursor-pointer'
+                              : 'border-stone-800 text-stone-500 cursor-not-allowed'
+                          }`}
+                        >
+                          {check.cost === null ? 'Mastered' : `Upgrade (${check.cost})`}
+                        </button>
                       </div>
                     );
                   })}
                 </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {activeTab === 'skills' && (
-            <div>
-              <div className="flex items-center justify-between mb-4">
-                <div>
-                  <h3 className="font-display text-lg font-bold text-stone-100">
-                    Ashen Skill Tree
-                  </h3>
-                  <p className="text-xs text-stone-400">
-                    Channel collected Ash Shards into blade mastery, mobility, and ember arts.
-                  </p>
+            {activeTab === 'abilities' && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-stone-800/80">
+                  <div>
+                    <h3 className="font-display text-lg font-bold text-stone-100">
+                      Abilities &amp; Live Keybinds
+                    </h3>
+                    <p className="text-xs text-stone-400">
+                      Keybinds reflect your active Settings configuration.
+                    </p>
+                  </div>
+                  {!save.hasSpiritGrapple && (
+                    <span className="text-xs text-stone-400">
+                      Resolve The Rootbound Saint to awaken Spirit Grapple.
+                    </span>
+                  )}
                 </div>
-                <span className="font-mono-nums text-sm font-semibold text-amber-300">
-                  Available: {save.ashShards} Ash Shards
-                </span>
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                {SKILL_TREE_NODES.map((node) => {
-                  const rank = save.skills[node.id] ?? 0;
-                  const check = canUnlockSkill(node.id, save.skills, save.ashShards);
-                  return (
-                    <div
-                      key={node.id}
-                      title={`${node.name}: ${node.effectPerRank} (Max Rank ${node.maxRank})`}
-                      className="rounded border border-stone-800 bg-[#0d0f15] p-4 flex flex-col justify-between gap-3"
-                    >
-                      <div>
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs text-amber-400 font-medium">
-                            {node.category}
-                          </span>
-                          <span className="font-mono-nums text-xs text-stone-300">
-                            Rank {rank} / {node.maxRank}
-                          </span>
+                <div className="divide-y divide-stone-800/80">
+                  {visibleAbilities.map((ab) => {
+                    const keyLabel = ab.actionKey
+                      ? formatKeyLabel(save.settings.keyBindings[ab.actionKey])
+                      : ab.staticBindLabel ?? 'Auto';
+                    return (
+                      <div
+                        key={ab.id}
+                        data-testid={`ability-card-${ab.id}`}
+                        className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2.5">
+                            <h4 className="font-display text-sm font-bold text-stone-100">
+                              {ab.name}
+                            </h4>
+                            <span className="font-mono-nums text-xs font-semibold text-amber-300">
+                              [{keyLabel}]
+                            </span>
+                            <span className="font-mono-nums text-[11px] text-teal-300">
+                              · {ab.costLabel}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-xs text-stone-300">{ab.summary}</p>
                         </div>
-                        <h4 className="font-display text-base font-bold text-stone-100 mt-1">
-                          {node.name}
-                        </h4>
-                        <p className="mt-1 text-xs text-stone-400">{node.summary}</p>
-                        <p className="mt-2 text-[11px] text-emerald-400">{node.effectPerRank}</p>
+                        <div className="text-[11px] text-stone-400 sm:text-right shrink-0">
+                          {ab.scalingNote}
+                        </div>
                       </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
+            {activeTab === 'bestiary' && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-stone-800/80">
+                  <div>
+                    <h3 className="font-display text-lg font-bold text-stone-100">
+                      Guardian&apos;s Bestiary
+                    </h3>
+                    <p className="text-xs text-stone-400">
+                      Sight foes to log them; defeat or spare them to uncover tactics.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 text-xs">
+                    {(['all', 'Opening Chapter', 'Whispering Forest'] as const).map((region) => (
                       <button
+                        key={region}
                         type="button"
-                        disabled={!check.ok}
-                        onClick={() => onUnlockSkill(node.id)}
-                        className={`w-full rounded border py-2 text-xs font-semibold transition-colors ${
-                          check.cost === null
-                            ? 'border-emerald-700/50 bg-emerald-950/30 text-emerald-300 cursor-default'
-                            : check.ok
-                            ? 'border-amber-500/80 bg-amber-700 text-stone-50 hover:bg-amber-600 cursor-pointer'
-                            : 'border-stone-800 bg-stone-900 text-stone-500 cursor-not-allowed'
+                        onClick={() => setBestiaryFilter(region)}
+                        className={`border-b-2 px-3 py-1 cursor-pointer ${
+                          bestiaryFilter === region
+                            ? 'border-amber-400 text-amber-200 font-semibold'
+                            : 'border-transparent text-stone-400 hover:text-stone-100'
                         }`}
                       >
-                        {check.cost === null ? 'Mastered' : `Upgrade (${check.cost} Shards)`}
+                        {region === 'all' ? 'All' : region}
                       </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'abilities' && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="font-display text-lg font-bold text-stone-100">
-                    Unlocked Abilities &amp; Keybinds
-                  </h3>
-                  <p className="text-xs text-stone-400">
-                    All keybinds reflect your live Key Bindings settings.
-                  </p>
+                    ))}
+                  </div>
                 </div>
-                {!save.hasSpiritGrapple && (
-                  <span className="text-xs text-stone-400">
-                    Defeat or resolve The Rootbound Saint to unlock Spirit Grapple.
-                  </span>
-                )}
-              </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {visibleAbilities.map((ab) => {
-                  const keyLabel = ab.actionKey
-                    ? formatKeyLabel(save.settings.keyBindings[ab.actionKey])
-                    : ab.staticBindLabel ?? 'Auto';
-                  return (
-                    <div
-                      key={ab.id}
-                      data-testid={`ability-card-${ab.id}`}
-                      className="rounded border border-stone-800 bg-[#0d0f15] p-4 flex flex-col justify-between gap-2.5"
-                    >
-                      <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <h4 className="font-display text-sm font-bold text-stone-100">
-                            {ab.name}
-                          </h4>
-                          <span className="rounded border border-amber-600/60 bg-amber-950/50 px-2 py-0.5 font-mono-nums text-[11px] font-semibold text-amber-200">
-                            [{keyLabel}]
+                {/* Clean Master-Detail Bestiary Split */}
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
+                  <div className="md:col-span-5 divide-y divide-stone-800/60 max-h-[430px] overflow-y-auto pr-1">
+                    {filteredBestiary.map((entry) => {
+                      const defeated = save.bestiaryDefeated.includes(entry.id);
+                      const seen = defeated || save.bestiarySeen.includes(entry.id);
+                      const active = activeBestiaryEntry?.id === entry.id;
+                      return (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          data-testid={`bestiary-card-${entry.id}`}
+                          onClick={() => setSelectedBestiaryId(entry.id)}
+                          className={`w-full flex items-center justify-between py-2.5 px-2 text-left text-xs transition-colors cursor-pointer ${
+                            active
+                              ? 'border-l-2 border-amber-400 bg-amber-950/20 text-stone-100'
+                              : 'border-l-2 border-transparent text-stone-300 hover:text-white'
+                          }`}
+                        >
+                          <span className="font-display font-semibold">
+                            {seen ? entry.name : '???'}
                           </span>
-                        </div>
-                        <div className="mt-1 text-[11px] font-mono-nums text-teal-300">
-                          {ab.costLabel}
-                        </div>
-                        <p className="mt-2 text-xs leading-relaxed text-stone-300">{ab.summary}</p>
-                      </div>
-                      <div className="border-t border-stone-800/80 pt-2 text-[11px] text-stone-400">
-                        {ab.scalingNote}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
+                          <span className="text-[11px] text-stone-400">
+                            {defeated ? entry.tier : seen ? 'Sighted' : entry.region}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
 
-          {activeTab === 'bestiary' && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h3 className="font-display text-lg font-bold text-stone-100">
-                    Guardian&apos;s Bestiary
-                  </h3>
-                  <p className="text-xs text-stone-400">
-                    Entries unlock automatically upon sighting foes and reveal tactics once defeated or resolved.
-                  </p>
+                  <div className="md:col-span-7 border-l border-stone-800/80 pl-5">
+                    {activeBestiaryEntry && (() => {
+                      const defeated = save.bestiaryDefeated.includes(activeBestiaryEntry.id);
+                      const seen = defeated || save.bestiarySeen.includes(activeBestiaryEntry.id);
+                      const count = save.bestiaryKills[activeBestiaryEntry.id] ?? 0;
+                      if (!seen) {
+                        return (
+                          <div className="space-y-2 py-4">
+                            <div className="font-display text-lg font-bold text-stone-300">
+                              Unencountered Foe
+                            </div>
+                            <p className="text-xs text-stone-400">
+                              Explore {activeBestiaryEntry.region} to encounter and record this creature.
+                            </p>
+                          </div>
+                        );
+                      }
+                      if (!defeated) {
+                        return (
+                          <div className="space-y-2 py-2">
+                            <div className="font-display text-xl font-bold text-stone-100">
+                              {activeBestiaryEntry.name}
+                            </div>
+                            <div className="text-xs text-amber-300">
+                              {activeBestiaryEntry.region} · {activeBestiaryEntry.tier}
+                            </div>
+                            <p className="pt-2 text-xs text-stone-300 italic">
+                              Sighted — defeat or spare this foe once to reveal weaknesses, counterplay, and lore.
+                            </p>
+                          </div>
+                        );
+                      }
+                      return (
+                        <div className="space-y-3 py-1">
+                          <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-stone-800/80 pb-2">
+                            <h4 className="font-display text-xl font-bold text-amber-200">
+                              {activeBestiaryEntry.name}
+                            </h4>
+                            <span className="font-mono-nums text-xs text-stone-300">
+                              {activeBestiaryEntry.tier} · {activeBestiaryEntry.hpEstimate} · Resolved {count}×
+                            </span>
+                          </div>
+                          <div className="text-xs text-teal-300">
+                            <span className="font-semibold text-stone-200">Weaknesses: </span>
+                            {activeBestiaryEntry.weaknesses}
+                          </div>
+                          <p className="text-xs leading-relaxed text-stone-200">
+                            <span className="font-semibold text-stone-100">Counterplay: </span>
+                            {activeBestiaryEntry.counterplay}
+                          </p>
+                          <p className="border-t border-stone-800/80 pt-3 text-xs leading-relaxed text-stone-400">
+                            {activeBestiaryEntry.lore}
+                          </p>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'map' && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-display text-lg font-bold text-stone-100">
+                      Ashen Realm: World Map
+                    </h3>
+                    <p className="text-xs text-stone-400">
+                      {save.discoveredRooms.length} / {ROOM_ZONES.length} Sub-zones Discovered
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-4 text-xs text-stone-300">
+                    <span className="text-sky-300">● Guardian / Remnant</span>
+                    <span className="text-amber-300">● Save Shrine</span>
+                    <span className="text-red-400">● Boss</span>
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 text-xs">
-                  {(['all', 'Opening Chapter', 'Whispering Forest'] as const).map((region) => (
-                    <button
-                      key={region}
-                      type="button"
-                      onClick={() => setBestiaryFilter(region)}
-                      className={`rounded border px-3 py-1.5 cursor-pointer ${
-                        bestiaryFilter === region
-                          ? 'border-amber-500 bg-amber-700 text-stone-50 font-semibold'
-                          : 'border-stone-700 bg-[#0d0f15] text-stone-300 hover:border-stone-500'
-                      }`}
-                    >
-                      {region === 'all' ? 'All Regions' : region}
-                    </button>
-                  ))}
-                </div>
-              </div>
+                <div className="border-y border-stone-800 bg-[#08090d] py-3 px-2">
+                  <svg
+                    viewBox={`0 0 ${WORLD_WIDTH_TILES} ${WORLD_HEIGHT_TILES}`}
+                    className="w-full h-44"
+                  >
+                    {ROOM_ZONES.map((r) => {
+                      const known = save.discoveredRooms.includes(r.id);
+                      const isTunnel = r.id === 'underground_tunnel';
+                      return (
+                        <rect
+                          key={r.id}
+                          x={r.x1}
+                          y={isTunnel ? 24 : 2}
+                          width={r.x2 - r.x1 - 0.6}
+                          height={isTunnel ? 8 : 20}
+                          fill={known ? r.ambientHue : '#0d0e13'}
+                          stroke={known ? '#57534e' : '#27272a'}
+                          strokeWidth="0.6"
+                        />
+                      );
+                    })}
+                    <rect x="0" y="22" width={WORLD_WIDTH_TILES} height="2" fill="#3f3f46" opacity="0.85" />
+                    <rect x="35" y="12" width="15" height="2" fill="#57534e" />
+                    <rect x={VILLAGE_OFFSET_X + 41} y="9" width="11" height="2" fill="#57534e" />
+                    {!save.awakeningGateOpen && (
+                      <rect x={AWAKENING_LEVER_GATE_COL} y="16" width="2.2" height="6" fill="#b45309" />
+                    )}
+                    {!save.shortcutOpen && (
+                      <rect x={SHORTCUT_GATE_COL} y="16" width="2.2" height="6" fill="#b45309" />
+                    )}
+                    {!save.hasCryptKey && (
+                      <rect x={CRYPT_GATE_COL} y="16" width="2.6" height="7" fill="#d97706" />
+                    )}
+                    {!save.cryptPuzzleSolved && (
+                      <rect x={CRYPT_PUZZLE_GATE_COL} y="16" width="2.6" height="7" fill="#38bdf8" />
+                    )}
+                    {!save.sanctumGateOpen && (
+                      <rect x={SANCTUM_GATE_COL} y="17" width="3" height="7" fill="#dc2626" />
+                    )}
+                    {!save.villageNorthGateOpen && (
+                      <rect x={SANCTUM_EAST_GATE_COL} y="17" width="3" height="7" fill="#f59e0b" />
+                    )}
+                    {!save.secretBarkBroken && (
+                      <rect x={SECRET_BARK_WALL_COL} y="16" width="2.6" height="6" fill="#92400e" />
+                    )}
+                    {!save.hasSpiritGrapple && (
+                      <rect x={SAINT_ARENA_GATE_COL} y="15" width="3" height="8" fill="#10b981" />
+                    )}
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {BESTIARY_CATALOG.filter(
-                  (entry) => bestiaryFilter === 'all' || entry.region === bestiaryFilter
-                ).map((entry) => {
-                  const defeated = save.bestiaryDefeated.includes(entry.id);
-                  const seen = defeated || save.bestiarySeen.includes(entry.id);
-                  const count = save.bestiaryKills[entry.id] ?? 0;
-
-                  if (!seen) {
-                    return (
-                      <div
-                        key={entry.id}
-                        data-testid={`bestiary-card-${entry.id}`}
-                        className="rounded border border-stone-900 bg-[#0a0b10] p-4 flex flex-col justify-between gap-2 opacity-75"
+                    {SHRINE_LOCATIONS.map((sh) => (
+                      <circle
+                        key={sh.id}
+                        cx={Math.round(sh.x / 32)}
+                        cy={Math.round(sh.y / 32)}
+                        r="3.8"
+                        fill={save.discoveredShrines.includes(sh.id) ? '#fbbf24' : '#78716c'}
                       >
-                        <div className="flex items-center justify-between">
-                          <span className="font-display text-sm font-bold text-stone-500">
-                            ???
-                          </span>
-                          <span className="text-[11px] text-stone-600">{entry.region}</span>
-                        </div>
-                        <p className="text-xs text-stone-600">
-                          Encounter this foe in {entry.region} to reveal its name.
-                        </p>
-                      </div>
-                    );
-                  }
-
-                  if (!defeated) {
-                    return (
-                      <div
-                        key={entry.id}
-                        data-testid={`bestiary-card-${entry.id}`}
-                        className="rounded border border-stone-800 bg-[#0d0f15] p-4 space-y-2"
-                      >
-                        <div className="flex items-center justify-between">
-                          <h4 className="font-display text-sm font-bold text-stone-200">
-                            {entry.name}
-                          </h4>
-                          <span className="text-[11px] text-amber-400">
-                            {entry.region} · {entry.tier}
-                          </span>
-                        </div>
-                        <p className="text-xs text-stone-400 italic">
-                          Sighted — defeat or resolve this foe once to uncover weaknesses, counterplay, and lore.
-                        </p>
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <div
-                      key={entry.id}
-                      data-testid={`bestiary-card-${entry.id}`}
-                      className="rounded border border-stone-700/80 bg-[#0d0f15] p-4 space-y-2"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <h4 className="font-display text-sm font-bold text-amber-200">
-                          {entry.name}
-                        </h4>
-                        <span className="font-mono-nums text-[11px] text-stone-400">
-                          {entry.tier} · {entry.hpEstimate} · Resolved {count}×
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-teal-300">
-                        <span className="font-semibold text-stone-300">Weaknesses: </span>
-                        {entry.weaknesses}
-                      </div>
-                      <p className="text-xs text-stone-300">
-                        <span className="font-semibold text-stone-200">Counterplay: </span>
-                        {entry.counterplay}
-                      </p>
-                      <p className="border-t border-stone-800/80 pt-2 text-[11px] leading-relaxed text-stone-400">
-                        {entry.lore}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'map' && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="font-display text-lg font-bold text-stone-100">
-                    Ashen Realm: World Map
-                  </h3>
-                  <p className="text-xs text-stone-400">
-                    {save.discoveredRooms.length} / {ROOM_ZONES.length} Sub-zones Discovered
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-4 text-xs text-stone-400">
-                  <span className="text-sky-300">Blue: Guardian / Remnant</span>
-                  <span className="text-amber-300">Gold: Save Shrine</span>
-                  <span className="text-red-400">Red: Boss</span>
-                </div>
-              </div>
-
-              <div className="rounded border border-stone-800 bg-[#08090d] p-4">
-                <svg
-                  viewBox={`0 0 ${WORLD_WIDTH_TILES} ${WORLD_HEIGHT_TILES}`}
-                  className="w-full h-44"
-                >
-                  {ROOM_ZONES.map((r) => {
-                    const known = save.discoveredRooms.includes(r.id);
-                    const isTunnel = r.id === 'underground_tunnel';
-                    return (
-                      <rect
-                        key={r.id}
-                        x={r.x1}
-                        y={isTunnel ? 24 : 2}
-                        width={r.x2 - r.x1 - 0.6}
-                        height={isTunnel ? 8 : 20}
-                        fill={known ? r.ambientHue : '#0d0e13'}
-                        stroke={known ? '#57534e' : '#27272a'}
-                        strokeWidth="0.6"
+                        <title>{sh.name}</title>
+                      </circle>
+                    ))}
+                    {save.droppedShards && (
+                      <circle
+                        cx={Math.round(save.droppedShards.x / 32)}
+                        cy={Math.round(save.droppedShards.y / 32)}
+                        r="4"
+                        fill="#7dd3fc"
                       />
-                    );
-                  })}
-                  {/* Terrain baseline */}
-                  <rect x="0" y="22" width={WORLD_WIDTH_TILES} height="2" fill="#3f3f46" opacity="0.85" />
-                  <rect x="35" y="12" width="15" height="2" fill="#57534e" />
-                  <rect x={VILLAGE_OFFSET_X + 41} y="9" width="11" height="2" fill="#57534e" />
-                  {!save.awakeningGateOpen && (
-                    <rect x={AWAKENING_LEVER_GATE_COL} y="16" width="2.2" height="6" fill="#b45309" />
-                  )}
-                  {!save.shortcutOpen && (
-                    <rect x={SHORTCUT_GATE_COL} y="16" width="2.2" height="6" fill="#b45309" />
-                  )}
-                  {!save.hasCryptKey && (
-                    <rect x={CRYPT_GATE_COL} y="16" width="2.6" height="7" fill="#d97706" />
-                  )}
-                  {!save.cryptPuzzleSolved && (
-                    <rect x={CRYPT_PUZZLE_GATE_COL} y="16" width="2.6" height="7" fill="#38bdf8" />
-                  )}
-                  {!save.sanctumGateOpen && (
-                    <rect x={SANCTUM_GATE_COL} y="17" width="3" height="7" fill="#dc2626" />
-                  )}
-                  {!save.villageNorthGateOpen && (
-                    <rect x={SANCTUM_EAST_GATE_COL} y="17" width="3" height="7" fill="#f59e0b" />
-                  )}
-                  {!save.secretBarkBroken && (
-                    <rect x={SECRET_BARK_WALL_COL} y="16" width="2.6" height="6" fill="#92400e" />
-                  )}
-                  {!save.hasSpiritGrapple && (
-                    <rect x={SAINT_ARENA_GATE_COL} y="15" width="3" height="8" fill="#10b981" />
-                  )}
+                    )}
+                    {!save.defeatedBosses.includes('captain_miniboss') && (
+                      <circle cx="450" cy="21" r="3.4" fill="#f97316" />
+                    )}
+                    {!save.defeatedBosses.includes('warden_miniboss') && (
+                      <circle cx="558" cy="22" r="3.6" fill="#f97316" />
+                    )}
+                    {!save.defeatedBosses.includes('boss_vaelkor') && (
+                      <circle cx="602" cy="22" r="4.2" fill="#ef4444" />
+                    )}
+                    {!save.defeatedBosses.includes('boss_root_saint') && (
+                      <circle cx="901" cy="21" r="4.2" fill="#10b981" />
+                    )}
+                    {hud && <circle cx={hud.playerX} cy={hud.playerY} r="4.8" fill="#38bdf8" />}
+                  </svg>
+                </div>
 
-                  {/* Shrine markers */}
-                  {SHRINE_LOCATIONS.map((sh) => (
-                    <circle
-                      key={sh.id}
-                      cx={Math.round(sh.x / 32)}
-                      cy={Math.round(sh.y / 32)}
-                      r="3.8"
-                      fill={save.discoveredShrines.includes(sh.id) ? '#fbbf24' : '#78716c'}
-                    >
-                      <title>{sh.name}</title>
-                    </circle>
-                  ))}
-                  {/* Dropped Remnant */}
-                  {save.droppedShards && (
-                    <circle
-                      cx={Math.round(save.droppedShards.x / 32)}
-                      cy={Math.round(save.droppedShards.y / 32)}
-                      r="4"
-                      fill="#7dd3fc"
-                    />
-                  )}
-                  {/* Boss Markers */}
-                  {!save.defeatedBosses.includes('captain_miniboss') && (
-                    <circle cx="450" cy="21" r="3.4" fill="#f97316" />
-                  )}
-                  {!save.defeatedBosses.includes('warden_miniboss') && (
-                    <circle cx="558" cy="22" r="3.6" fill="#f97316" />
-                  )}
-                  {!save.defeatedBosses.includes('boss_vaelkor') && (
-                    <circle cx="602" cy="22" r="4.2" fill="#ef4444" />
-                  )}
-                  {!save.defeatedBosses.includes('boss_root_saint') && (
-                    <circle cx="901" cy="21" r="4.2" fill="#10b981" />
-                  )}
-                  {/* Player marker */}
-                  {hud && <circle cx={hud.playerX} cy={hud.playerY} r="4.8" fill="#38bdf8" />}
-                </svg>
-
-                {/* Zone Discovery Chips */}
-                <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5 text-[11px]">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-x-4 gap-y-1.5 text-[11px]">
                   {ROOM_ZONES.map((r) => {
                     const known = save.discoveredRooms.includes(r.id);
                     const isHere = hud?.roomId === r.id;
@@ -870,12 +917,12 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                       <div
                         key={r.id}
                         title={known ? `${r.name} (Tiles ${r.x1}..${r.x2})` : 'Unexplored sub-zone'}
-                        className={`truncate rounded border px-2 py-1 ${
+                        className={`truncate border-l-2 pl-2 py-0.5 ${
                           isHere
-                            ? 'border-sky-500/80 bg-sky-950/40 text-sky-200 font-semibold'
+                            ? 'border-sky-400 text-sky-200 font-semibold'
                             : known
-                            ? 'border-stone-800 bg-[#12141c] text-stone-300'
-                            : 'border-stone-900 bg-[#0b0c12] text-stone-600'
+                            ? 'border-stone-700 text-stone-300'
+                            : 'border-stone-800 text-stone-400'
                         }`}
                       >
                         {known ? r.name.replace('The Awakening: ', '') : 'Unexplored Region'}
@@ -884,500 +931,381 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                   })}
                 </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {activeTab === 'quests' && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="space-y-3">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-400">
-                  Main Objective &amp; Chapter Progress
-                </h3>
-                <div className="rounded border border-amber-700/60 bg-amber-950/20 p-4 space-y-1.5">
-                  <div className="flex justify-between text-sm font-semibold text-amber-200">
-                    <span>Current Main Objective</span>
-                    <span className="text-xs text-amber-400">Active</span>
+            {activeTab === 'quests' && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="space-y-4">
+                  <div className="border-l-2 border-amber-400 pl-3.5 py-1">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+                      Current Main Objective
+                    </div>
+                    <p className="mt-1 text-sm text-stone-100">{getMainObjective(save)}</p>
                   </div>
-                  <p className="text-xs text-stone-200">{getMainObjective(save)}</p>
+
+                  {/* Resolve Guide Section */}
+                  <div
+                    data-testid="resolve-guide-card"
+                    className="border-l-2 border-sky-400 pl-3.5 py-1 space-y-2"
+                  >
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-semibold uppercase tracking-wider text-sky-300">
+                        Resolve &amp; Judgment Guide
+                      </h4>
+                      <span className="font-mono-nums text-xs font-semibold text-sky-200">
+                        {resolveInfo.label} ({save.resolve}/100)
+                      </span>
+                    </div>
+                    {save.resolveGuideUnlocked || save.bossOutcomes.captain !== undefined ? (
+                      <div className="space-y-1.5 text-xs leading-relaxed text-stone-300">
+                        <p>
+                          <strong className="text-sky-300">Spare (+Resolve):</strong> Preserves fallen guardians, earns NPC trust, protective relics, and radiant outcomes.
+                        </p>
+                        <p>
+                          <strong className="text-amber-300">Defeat (0 Resolve):</strong> Ends the fight cleanly by steel without claiming their ember.
+                        </p>
+                        <p>
+                          <strong className="text-red-300">Absorb (-Resolve):</strong> Consumes their essence for raw combat power, darkening dialogue and fates.
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-stone-400">
+                        Full details unlock when you judge a fallen guardian at the brink of defeat.
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="pt-2 border-t border-stone-800/80 space-y-2 text-xs">
+                    <h3 className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">
+                      Exploration &amp; Forest Aid
+                    </h3>
+                    <div className="flex justify-between">
+                      <span className="text-stone-300">Missing Villagers Rescued</span>
+                      <span className="font-mono-nums text-amber-300">
+                        {save.rescuedVillagers.length}/2
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-300">Beacon Braziers Kindled</span>
+                      <span className="font-mono-nums text-amber-300">
+                        {save.litBraziers.length}/3
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-300">Village Well Secret Wall</span>
+                      <span className="text-stone-300">
+                        {save.tunnelWallBroken ? 'Opened' : 'Unfound'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-300">Ruined Chapel Spirit Trial</span>
+                      <span className="text-stone-300">
+                        {save.chapelTrialCleared ? 'Cleared (+Resolve)' : 'Available'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-300">Wren&apos;s Blighted Glowcaps</span>
+                      <span className="font-mono-nums text-teal-300">
+                        {save.wrenQuestStage === 'complete'
+                          ? 'Complete'
+                          : `${save.collectedGlowcaps.length}/3`}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-300">Veyra&apos;s Silent Forest Totems</span>
+                      <span className="font-mono-nums text-emerald-300">
+                        {save.veyraQuestStage === 'complete'
+                          ? 'Complete'
+                          : `${save.cleansedTotems.length}/3`}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-300">Heart-Root Fate</span>
+                      <span className="text-amber-300 capitalize">
+                        {save.heartRootChoice === 'none' ? 'Unresolved' : save.heartRootChoice}
+                      </span>
+                    </div>
+                  </div>
                 </div>
 
-                {/* Resolve Guide Card (Unlocked on Ashbound Captain resolution / mercy practice) */}
-                <div
-                  data-testid="resolve-guide-card"
-                  className="rounded border border-sky-800/60 bg-sky-950/20 p-4 space-y-2"
-                >
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-semibold uppercase tracking-wider text-sky-300">
-                      Resolve &amp; Judgment Guide
-                    </h4>
-                    <span className="font-mono-nums text-xs font-semibold text-sky-200">
-                      {resolveInfo.label} ({save.resolve}/100)
-                    </span>
-                  </div>
-                  {save.resolveGuideUnlocked || save.bossOutcomes.captain !== undefined ? (
-                    <div className="space-y-1.5 text-[11px] leading-relaxed text-stone-300">
-                      <p>
-                        <strong className="text-sky-300">Spare (+Resolve):</strong> Preserves fallen guardians, earns NPC trust, protective relics, and radiant outcomes.
-                      </p>
-                      <p>
-                        <strong className="text-amber-300">Defeat (0 Resolve):</strong> Ends the fight cleanly by steel without claiming their ember.
-                      </p>
-                      <p>
-                        <strong className="text-red-300">Absorb (-Resolve):</strong> Consumes their essence for raw combat power, darkening dialogue and fates.
-                      </p>
-                    </div>
-                  ) : (
+                <div className="space-y-3 border-t md:border-t-0 md:border-l border-stone-800/80 pt-4 md:pt-0 md:pl-5">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-400">
+                    Recovered Lore Scrolls ({unlockedLore.length}/{totalLoreCount})
+                  </h3>
+                  {unlockedLore.length === 0 ? (
                     <p className="text-xs text-stone-400">
-                      Full details unlock when you judge a fallen guardian at the brink of defeat.
+                      No lore scrolls recovered yet. Explore rooftops, tunnels, crypts, and forest glades to uncover the history of the Ashen Decay.
                     </p>
+                  ) : (
+                    <div className="divide-y divide-stone-800/70">
+                      {unlockedLore.map((scroll) => (
+                        <div key={scroll.id} className="py-3">
+                          <h4 className="text-sm font-semibold text-amber-200">{scroll.name}</h4>
+                          <p className="mt-1 text-xs leading-relaxed text-stone-300">
+                            {scroll.loreText}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
                   )}
                 </div>
-
-                <h3 className="pt-1 text-xs font-semibold uppercase tracking-wider text-stone-400">
-                  Optional Exploration &amp; Forest Aid
-                </h3>
-                <div className="rounded border border-stone-800 bg-[#0d0f15] p-4 space-y-2 text-xs">
-                  <div className="flex justify-between">
-                    <span className="text-stone-300">Missing Villagers Rescued (Outskirts)</span>
-                    <span className="font-mono-nums text-amber-300">
-                      {save.rescuedVillagers.length} / 2
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-stone-300">Beacon Braziers Kindled</span>
-                    <span className="font-mono-nums text-amber-300">
-                      {save.litBraziers.length} / 3
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-stone-300">Village Well Secret Wall</span>
-                    <span className="font-mono-nums text-stone-300">
-                      {save.tunnelWallBroken ? 'Opened' : 'Unfound'}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-stone-300">Ruined Chapel Spirit Trial</span>
-                    <span className="font-mono-nums text-stone-300">
-                      {save.chapelTrialCleared ? 'Cleared (+Resolve)' : 'Available'}
-                    </span>
-                  </div>
-                  <div className="flex justify-between border-t border-stone-800 pt-2">
-                    <span className="text-stone-300">Wren&apos;s Blighted Glowcaps</span>
-                    <span className="font-mono-nums text-teal-300">
-                      {save.wrenQuestStage === 'complete'
-                        ? 'Complete'
-                        : `${save.collectedGlowcaps.length} / 3`}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-stone-300">Veyra&apos;s Silent Forest Totems</span>
-                    <span className="font-mono-nums text-emerald-300">
-                      {save.veyraQuestStage === 'complete'
-                        ? 'Complete'
-                        : `${save.cleansedTotems.length} / 3`}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-stone-300">Heart-Root Fate</span>
-                    <span className="font-mono-nums text-amber-300 capitalize">
-                      {save.heartRootChoice === 'none' ? 'Unresolved' : save.heartRootChoice}
-                    </span>
-                  </div>
-                </div>
               </div>
+            )}
 
-              <div className="space-y-3">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-400">
-                  Recovered Lore Scrolls ({unlockedLore.length}/{totalLoreCount})
-                </h3>
-                {unlockedLore.length === 0 ? (
-                  <p className="text-xs text-stone-500">
-                    No lore scrolls recovered yet. Explore rooftops, tunnels, crypts, and forest glades to uncover the history of the Ashen Decay.
-                  </p>
-                ) : (
-                  unlockedLore.map((scroll) => (
-                    <div
-                      key={scroll.id}
-                      className="rounded border border-stone-800 bg-[#0d0f15] p-4"
-                    >
-                      <h4 className="text-sm font-semibold text-amber-200">{scroll.name}</h4>
-                      <p className="mt-1.5 text-xs leading-relaxed text-stone-300">
-                        {scroll.loreText}
+            {activeTab === 'settings' && (
+              <div className="space-y-6">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                  <div className="space-y-4">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-400">
+                      Difficulty, Audio &amp; HUD
+                    </h3>
+
+                    <div>
+                      <label
+                        htmlFor="difficulty-select"
+                        className="block text-xs font-medium text-stone-300 mb-1"
+                      >
+                        Difficulty
+                      </label>
+                      <select
+                        id="difficulty-select"
+                        value={save.settings.difficulty}
+                        onChange={(e) =>
+                          onUpdateSettings({ difficulty: e.target.value as DifficultyMode })
+                        }
+                        className="w-full border-b border-stone-700 bg-[#0a0c10] px-3 py-2 text-xs text-stone-100"
+                      >
+                        {Object.entries(DIFFICULTY_MODIFIERS).map(([k, v]) => (
+                          <option key={k} value={k}>
+                            {v.label}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="mt-1 text-[11px] text-stone-400">
+                        {DIFFICULTY_MODIFIERS[save.settings.difficulty].description}
                       </p>
                     </div>
-                  ))
+
+                    <div>
+                      <div className="flex justify-between text-xs text-stone-300 mb-1">
+                        <span>Master Volume</span>
+                        <span className="font-mono-nums">
+                          {Math.round(save.settings.masterVolume * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={save.settings.masterVolume}
+                        onChange={(e) =>
+                          onUpdateSettings({ masterVolume: parseFloat(e.target.value) })
+                        }
+                        className="w-full accent-amber-500"
+                      />
+                    </div>
+
+                    <div className="divide-y divide-stone-800/60 text-xs text-stone-200">
+                      <label className="flex items-center justify-between py-2 cursor-pointer">
+                        <span>Minimal HUD Auto-Fade</span>
+                        <input
+                          type="checkbox"
+                          data-testid="setting-minimal-hud-fade"
+                          checked={save.settings.minimalHudFade}
+                          onChange={(e) =>
+                            onUpdateSettings({ minimalHudFade: e.target.checked })
+                          }
+                          className="accent-amber-500"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between py-2 cursor-pointer">
+                        <span>Screen Shake</span>
+                        <input
+                          type="checkbox"
+                          checked={save.settings.screenShake}
+                          onChange={(e) => onUpdateSettings({ screenShake: e.target.checked })}
+                          className="accent-amber-500"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between py-2 cursor-pointer">
+                        <span>Hitstop Freeze Frames</span>
+                        <input
+                          type="checkbox"
+                          checked={save.settings.hitstopEnabled}
+                          onChange={(e) => onUpdateSettings({ hitstopEnabled: e.target.checked })}
+                          className="accent-amber-500"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between py-2 cursor-pointer">
+                        <span>Floating Damage Numbers</span>
+                        <input
+                          type="checkbox"
+                          checked={save.settings.damageNumbers}
+                          onChange={(e) => onUpdateSettings({ damageNumbers: e.target.checked })}
+                          className="accent-amber-500"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between py-2 cursor-pointer">
+                        <span>Soft Lock-On for Spirit Bolts</span>
+                        <input
+                          type="checkbox"
+                          checked={save.settings.autoLockOn}
+                          onChange={(e) => onUpdateSettings({ autoLockOn: e.target.checked })}
+                          className="accent-amber-500"
+                        />
+                      </label>
+                      <label
+                        className={`flex items-center justify-between py-2 ${
+                          save.tutorialCompletedOnce
+                            ? 'cursor-pointer text-stone-200'
+                            : 'cursor-not-allowed text-stone-500'
+                        }`}
+                      >
+                        <span>
+                          {save.tutorialCompletedOnce
+                            ? 'Skip Awakening Tutorial'
+                            : 'Skip Tutorial (Complete Awakening once)'}
+                        </span>
+                        <input
+                          type="checkbox"
+                          disabled={!save.tutorialCompletedOnce}
+                          checked={save.tutorialCompletedOnce && save.skipTutorialPreferred}
+                          onChange={(e) => onToggleSkipTutorial?.(e.target.checked)}
+                          className="accent-amber-500 disabled:opacity-40"
+                        />
+                      </label>
+                      {mode !== 'title_settings' &&
+                        !save.tutorialCompleted &&
+                        (save.tutorialCompletedOnce || save.settings.debugMode) && (
+                          <div className="py-2">
+                            <button
+                              type="button"
+                              onClick={onSkipTutorialNow}
+                              className="w-full border border-amber-600/70 bg-amber-950/40 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-900/50 cursor-pointer"
+                            >
+                              Skip Active Tutorial &rarr; Enter Ashen Village
+                            </button>
+                          </div>
+                        )}
+                      <label className="flex items-center justify-between py-2 cursor-pointer text-amber-300">
+                        <span>Enable Debug Mode</span>
+                        <input
+                          type="checkbox"
+                          checked={save.settings.debugMode}
+                          onChange={(e) => onUpdateSettings({ debugMode: e.target.checked })}
+                          className="accent-amber-500"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Keybindings */}
+                  <div>
+                    <div className="flex items-center justify-between mb-3">
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-400">
+                        Key Bindings
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateSettings({ keyBindings: { ...DEFAULT_KEY_BINDINGS } })
+                        }
+                        className="text-[11px] text-amber-400 hover:underline cursor-pointer"
+                      >
+                        Reset Defaults
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 divide-y sm:divide-y-0 divide-stone-800/60">
+                      {ACTION_LABELS.map((item) => {
+                        const code = save.settings.keyBindings[item.key];
+                        const listening = rebindingKey === item.key;
+                        return (
+                          <button
+                            key={item.key}
+                            type="button"
+                            onClick={() => handleBindKey(item.key)}
+                            className="flex items-center justify-between border-b border-stone-800/70 py-2 text-xs hover:text-amber-200 cursor-pointer"
+                          >
+                            <span className="text-stone-300">{item.label}</span>
+                            <span className="font-mono-nums text-amber-300">
+                              {listening ? 'Press key...' : formatKeyLabel(code)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Collapsible Developer Debug Tools */}
+                {save.settings.debugMode && mode !== 'title_settings' && (
+                  <div className="border-t border-sky-800/60 pt-4">
+                    <button
+                      type="button"
+                      onClick={() => setDebugOpen((v) => !v)}
+                      className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-sky-300 hover:text-sky-200 cursor-pointer"
+                    >
+                      {debugOpen ? (
+                        <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                      )}
+                      <Bug className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Developer / Debug Teleports</span>
+                    </button>
+
+                    {debugOpen && (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={onToggleDebugInvincible}
+                          className={`border px-3 py-1.5 text-xs font-medium cursor-pointer ${
+                            debugInvincible
+                              ? 'border-sky-400 bg-sky-800 text-white'
+                              : 'border-stone-700 text-stone-300'
+                          }`}
+                        >
+                          {debugInvincible ? 'Invincibility: ON' : 'Invincibility: OFF'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={onDebugGrantSouls}
+                          className="border border-stone-700 px-3 py-1.5 text-xs text-amber-300 hover:border-amber-500 cursor-pointer"
+                        >
+                          +500 Shards &amp; Full Heal
+                        </button>
+                        <button type="button" onClick={() => onDebugTeleport('awakening')} className="border border-stone-700 px-3 py-1.5 text-xs text-stone-200 hover:border-sky-500 cursor-pointer">TP: Awakening</button>
+                        <button type="button" onClick={() => onDebugTeleport('training')} className="border border-stone-700 px-3 py-1.5 text-xs text-stone-200 hover:border-sky-500 cursor-pointer">TP: Training Grounds</button>
+                        <button type="button" onClick={() => onDebugTeleport('courtyard')} className="border border-stone-700 px-3 py-1.5 text-xs text-stone-200 hover:border-sky-500 cursor-pointer">TP: Village Courtyard</button>
+                        <button type="button" onClick={() => onDebugTeleport('shrine')} className="border border-stone-700 px-3 py-1.5 text-xs text-stone-200 hover:border-sky-500 cursor-pointer">TP: Village Square</button>
+                        <button type="button" onClick={() => onDebugTeleport('outskirts')} className="border border-stone-700 px-3 py-1.5 text-xs text-stone-200 hover:border-sky-500 cursor-pointer">TP: Outskirts</button>
+                        <button type="button" onClick={() => onDebugTeleport('captain')} className="border border-stone-700 px-3 py-1.5 text-xs text-orange-300 hover:border-orange-500 cursor-pointer">TP: Ashbound Captain</button>
+                        <button type="button" onClick={() => onDebugTeleport('crypt')} className="border border-stone-700 px-3 py-1.5 text-xs text-stone-200 hover:border-sky-500 cursor-pointer">TP: Warden&apos;s Crypt</button>
+                        <button type="button" onClick={() => onDebugTeleport('warden')} className="border border-stone-700 px-3 py-1.5 text-xs text-stone-200 hover:border-sky-500 cursor-pointer">TP: Crypt Warden</button>
+                        <button type="button" onClick={() => onDebugTeleport('boss')} className="border border-stone-700 px-3 py-1.5 text-xs text-red-300 hover:border-red-500 cursor-pointer">TP: Vaelkor Sanctum</button>
+                        <button type="button" onClick={() => onDebugTeleport('threshold')} className="border border-stone-700 px-3 py-1.5 text-xs text-teal-200 hover:border-teal-500 cursor-pointer">TP: Sanctum Threshold</button>
+                        <button type="button" onClick={() => onDebugTeleport('forest_trail')} className="border border-stone-700 px-3 py-1.5 text-xs text-emerald-300 hover:border-emerald-500 cursor-pointer">TP: Forest Trail</button>
+                        <button type="button" onClick={() => onDebugTeleport('moonpool')} className="border border-stone-700 px-3 py-1.5 text-xs text-emerald-300 hover:border-emerald-500 cursor-pointer">TP: Moonpool Hollow</button>
+                        <button type="button" onClick={() => onDebugTeleport('mire')} className="border border-stone-700 px-3 py-1.5 text-xs text-emerald-300 hover:border-emerald-500 cursor-pointer">TP: Blighted Mire</button>
+                        <button type="button" onClick={() => onDebugTeleport('thicket')} className="border border-stone-700 px-3 py-1.5 text-xs text-emerald-300 hover:border-emerald-500 cursor-pointer">TP: Sunless Thicket</button>
+                        <button type="button" onClick={() => onDebugTeleport('saint')} className="border border-stone-700 px-3 py-1.5 text-xs text-emerald-200 hover:border-emerald-400 cursor-pointer">TP: Rootbound Saint</button>
+                        <button type="button" onClick={() => onDebugTeleport('anchor_grotto')} className="border border-stone-700 px-3 py-1.5 text-xs text-teal-300 hover:border-teal-400 cursor-pointer">TP: Anchor Grotto</button>
+                        <button type="button" onClick={() => onDebugTeleport('canopy')} className="border border-stone-700 px-3 py-1.5 text-xs text-teal-300 hover:border-teal-400 cursor-pointer">TP: Canopy Ascent</button>
+                        <button type="button" onClick={() => onDebugSpawnEnemy('hollow')} className="border border-stone-700 px-3 py-1.5 text-xs text-stone-200 hover:border-amber-500 cursor-pointer">Spawn Hollow</button>
+                        <button type="button" onClick={() => onDebugSpawnEnemy('ambusher')} className="border border-stone-700 px-3 py-1.5 text-xs text-stone-200 hover:border-amber-500 cursor-pointer">Spawn Stalker</button>
+                        <button type="button" onClick={() => onDebugSpawnEnemy('shieldbearer')} className="border border-stone-700 px-3 py-1.5 text-xs text-stone-200 hover:border-amber-500 cursor-pointer">Spawn Sentinel</button>
+                        <button type="button" onClick={() => onDebugSpawnEnemy('thorn_sentinel')} className="border border-stone-700 px-3 py-1.5 text-xs text-emerald-300 hover:border-emerald-500 cursor-pointer">Spawn Thorn Sentinel</button>
+                        <button type="button" onClick={() => onDebugSpawnEnemy('sporecaster')} className="border border-stone-700 px-3 py-1.5 text-xs text-emerald-300 hover:border-emerald-500 cursor-pointer">Spawn Sporecaster</button>
+                        <button type="button" onClick={() => onDebugSpawnEnemy('vine_wraith')} className="border border-stone-700 px-3 py-1.5 text-xs text-emerald-300 hover:border-emerald-500 cursor-pointer">Spawn Vine Wraith</button>
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
-            </div>
-          )}
-
-          {activeTab === 'settings' && (
-            <div className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {/* Difficulty & Audio & Accessibility */}
-                <div className="space-y-4 rounded border border-stone-800 bg-[#0d0f15] p-4">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-400">
-                    Difficulty &amp; Feel
-                  </h3>
-
-                  <div>
-                    <label
-                      htmlFor="difficulty-select"
-                      className="block text-xs font-medium text-stone-300 mb-1"
-                    >
-                      Difficulty
-                    </label>
-                    <select
-                      id="difficulty-select"
-                      value={save.settings.difficulty}
-                      onChange={(e) =>
-                        onUpdateSettings({ difficulty: e.target.value as DifficultyMode })
-                      }
-                      className="w-full rounded border border-stone-700 bg-[#12141c] px-3 py-2 text-xs text-stone-100"
-                    >
-                      {Object.entries(DIFFICULTY_MODIFIERS).map(([k, v]) => (
-                        <option key={k} value={k}>
-                          {v.label}
-                        </option>
-                      ))}
-                    </select>
-                    <p className="mt-1 text-[11px] text-stone-400">
-                      {DIFFICULTY_MODIFIERS[save.settings.difficulty].description}
-                    </p>
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-xs text-stone-300 mb-1">
-                      <span>Master Volume</span>
-                      <span className="font-mono-nums">
-                        {Math.round(save.settings.masterVolume * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      value={save.settings.masterVolume}
-                      onChange={(e) =>
-                        onUpdateSettings({ masterVolume: parseFloat(e.target.value) })
-                      }
-                      className="w-full accent-amber-500"
-                    />
-                  </div>
-
-                  <div className="space-y-2 text-xs text-stone-200">
-                    <label className="flex items-center justify-between cursor-pointer">
-                      <span>Screen Shake</span>
-                      <input
-                        type="checkbox"
-                        checked={save.settings.screenShake}
-                        onChange={(e) => onUpdateSettings({ screenShake: e.target.checked })}
-                        className="accent-amber-500"
-                      />
-                    </label>
-                    <label className="flex items-center justify-between cursor-pointer">
-                      <span>Hitstop Freeze Frames</span>
-                      <input
-                        type="checkbox"
-                        checked={save.settings.hitstopEnabled}
-                        onChange={(e) => onUpdateSettings({ hitstopEnabled: e.target.checked })}
-                        className="accent-amber-500"
-                      />
-                    </label>
-                    <label className="flex items-center justify-between cursor-pointer">
-                      <span>Floating Damage Numbers</span>
-                      <input
-                        type="checkbox"
-                        checked={save.settings.damageNumbers}
-                        onChange={(e) => onUpdateSettings({ damageNumbers: e.target.checked })}
-                        className="accent-amber-500"
-                      />
-                    </label>
-                    <label className="flex items-center justify-between cursor-pointer">
-                      <span>Soft Lock-On for Spirit Bolts</span>
-                      <input
-                        type="checkbox"
-                        checked={save.settings.autoLockOn}
-                        onChange={(e) => onUpdateSettings({ autoLockOn: e.target.checked })}
-                        className="accent-amber-500"
-                      />
-                    </label>
-                    <label
-                      className={`flex items-center justify-between border-t border-stone-800 pt-2 ${
-                        save.tutorialCompletedOnce
-                          ? 'cursor-pointer text-stone-200'
-                          : 'cursor-not-allowed text-stone-500'
-                      }`}
-                    >
-                      <span>
-                        {save.tutorialCompletedOnce
-                          ? 'Skip Awakening Tutorial'
-                          : 'Skip Tutorial (Complete Awakening once)'}
-                      </span>
-                      <input
-                        type="checkbox"
-                        disabled={!save.tutorialCompletedOnce}
-                        checked={save.tutorialCompletedOnce && save.skipTutorialPreferred}
-                        onChange={(e) => onToggleSkipTutorial?.(e.target.checked)}
-                        className="accent-amber-500 disabled:opacity-40"
-                      />
-                    </label>
-                    {mode !== 'title_settings' &&
-                      !save.tutorialCompleted &&
-                      (save.tutorialCompletedOnce || save.settings.debugMode) && (
-                        <button
-                          type="button"
-                          onClick={onSkipTutorialNow}
-                          className="w-full rounded border border-amber-600/70 bg-amber-950/40 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-900/50 cursor-pointer"
-                        >
-                          Skip Active Tutorial &rarr; Enter Ashen Village
-                        </button>
-                      )}
-                    <label className="flex items-center justify-between border-t border-stone-800 pt-2 cursor-pointer text-amber-300">
-                      <span>Enable Debug Mode</span>
-                      <input
-                        type="checkbox"
-                        checked={save.settings.debugMode}
-                        onChange={(e) => onUpdateSettings({ debugMode: e.target.checked })}
-                        className="accent-amber-500"
-                      />
-                    </label>
-                  </div>
-                </div>
-
-                {/* Keybindings */}
-                <div className="rounded border border-stone-800 bg-[#0d0f15] p-4">
-                  <div className="flex items-center justify-between mb-3">
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-400">
-                      Key Bindings
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateSettings({ keyBindings: { ...DEFAULT_KEY_BINDINGS } })
-                      }
-                      className="text-[11px] text-amber-400 hover:underline cursor-pointer"
-                    >
-                      Reset Defaults
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    {ACTION_LABELS.map((item) => {
-                      const code = save.settings.keyBindings[item.key];
-                      const listening = rebindingKey === item.key;
-                      return (
-                        <button
-                          key={item.key}
-                          type="button"
-                          onClick={() => handleBindKey(item.key)}
-                          className="flex items-center justify-between rounded border border-stone-800 bg-[#12141c] px-2.5 py-1.5 text-xs hover:border-amber-600 cursor-pointer"
-                        >
-                          <span className="text-stone-300">{item.label}</span>
-                          <span className="font-mono-nums text-amber-300">
-                            {listening ? 'Press key...' : formatKeyLabel(code)}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              {/* Debug Tools (only visible when explicitly toggled in Settings) */}
-              {save.settings.debugMode && mode !== 'title_settings' && (
-                <div className="rounded border border-sky-700/60 bg-sky-950/20 p-4 space-y-3">
-                  <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-sky-300">
-                    <Bug className="h-4 w-4" aria-hidden="true" />
-                    <span>Developer Debug Tools</span>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={onToggleDebugInvincible}
-                      className={`rounded border px-3 py-1.5 text-xs font-medium cursor-pointer ${
-                        debugInvincible
-                          ? 'border-sky-400 bg-sky-800 text-white'
-                          : 'border-stone-700 bg-[#0d0f15] text-stone-300'
-                      }`}
-                    >
-                      {debugInvincible ? 'Invincibility: ON' : 'Invincibility: OFF'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onDebugGrantSouls}
-                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-amber-300 hover:border-amber-500 cursor-pointer"
-                    >
-                      +500 Shards &amp; Full Heal
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDebugTeleport('awakening')}
-                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-stone-200 hover:border-sky-500 cursor-pointer"
-                    >
-                      TP: Awakening
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDebugTeleport('training')}
-                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-stone-200 hover:border-sky-500 cursor-pointer"
-                    >
-                      TP: Training Grounds
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDebugTeleport('courtyard')}
-                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-stone-200 hover:border-sky-500 cursor-pointer"
-                    >
-                      TP: Village Courtyard
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDebugTeleport('shrine')}
-                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-stone-200 hover:border-sky-500 cursor-pointer"
-                    >
-                      TP: Village Square
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDebugTeleport('outskirts')}
-                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-stone-200 hover:border-sky-500 cursor-pointer"
-                    >
-                      TP: Outskirts
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDebugTeleport('captain')}
-                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-orange-300 hover:border-orange-500 cursor-pointer"
-                    >
-                      TP: Ashbound Captain
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDebugTeleport('crypt')}
-                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-stone-200 hover:border-sky-500 cursor-pointer"
-                    >
-                      TP: Warden&apos;s Crypt
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDebugTeleport('warden')}
-                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-stone-200 hover:border-sky-500 cursor-pointer"
-                    >
-                      TP: Crypt Warden
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDebugTeleport('boss')}
-                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-red-300 hover:border-red-500 cursor-pointer"
-                    >
-                      TP: Vaelkor Sanctum
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDebugTeleport('threshold')}
-                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-teal-200 hover:border-teal-500 cursor-pointer"
-                    >
-                      TP: Sanctum Threshold
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDebugTeleport('forest_trail')}
-                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-emerald-300 hover:border-emerald-500 cursor-pointer"
-                    >
-                      TP: Forest Trail
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDebugTeleport('moonpool')}
-                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-emerald-300 hover:border-emerald-500 cursor-pointer"
-                    >
-                      TP: Moonpool Hollow
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDebugTeleport('mire')}
-                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-emerald-300 hover:border-emerald-500 cursor-pointer"
-                    >
-                      TP: Blighted Mire
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDebugTeleport('thicket')}
-                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-emerald-300 hover:border-emerald-500 cursor-pointer"
-                    >
-                      TP: Sunless Thicket
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDebugTeleport('saint')}
-                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-emerald-200 hover:border-emerald-400 cursor-pointer"
-                    >
-                      TP: Rootbound Saint
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDebugTeleport('anchor_grotto')}
-                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-teal-300 hover:border-teal-400 cursor-pointer"
-                    >
-                      TP: Anchor Grotto
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDebugTeleport('canopy')}
-                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-teal-300 hover:border-teal-400 cursor-pointer"
-                    >
-                      TP: Canopy Ascent
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDebugSpawnEnemy('hollow')}
-                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-stone-200 hover:border-amber-500 cursor-pointer"
-                    >
-                      Spawn Hollow
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDebugSpawnEnemy('ambusher')}
-                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-stone-200 hover:border-amber-500 cursor-pointer"
-                    >
-                      Spawn Stalker
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDebugSpawnEnemy('shieldbearer')}
-                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-stone-200 hover:border-amber-500 cursor-pointer"
-                    >
-                      Spawn Sentinel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDebugSpawnEnemy('thorn_sentinel')}
-                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-emerald-300 hover:border-emerald-500 cursor-pointer"
-                    >
-                      Spawn Thorn Sentinel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDebugSpawnEnemy('sporecaster')}
-                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-emerald-300 hover:border-emerald-500 cursor-pointer"
-                    >
-                      Spawn Sporecaster
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDebugSpawnEnemy('vine_wraith')}
-                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-emerald-300 hover:border-emerald-500 cursor-pointer"
-                    >
-                      Spawn Vine Wraith
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
     </div>

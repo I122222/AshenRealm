@@ -1,16 +1,21 @@
 import React from 'react';
 import {
+  AlertTriangle,
   Anchor,
   Backpack,
   Camera,
+  Compass,
+  Flame,
   FlaskConical,
   Heart,
+  Info,
   Map as MapIcon,
   Pause,
   Shield,
   Sparkles,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
 import {
   AWAKENING_LEVER_GATE_COL,
@@ -24,7 +29,11 @@ import {
   WORLD_HEIGHT_TILES,
   WORLD_WIDTH_TILES,
 } from '../game/levelData';
-import { formatKeyLabel, getResolveTitle } from '../game/rules';
+import {
+  computeHudVisibilityState,
+  formatKeyLabel,
+  getResolveTitle,
+} from '../game/rules';
 import type { ActionKey, BossOutcome, HudSnapshot } from '../game/types';
 
 interface GameHudProps {
@@ -45,6 +54,55 @@ interface GameHudProps {
   onUseTonic: () => void;
   onUseAntidote: () => void;
 }
+
+const TAPER_CLIP = 'polygon(0 0, 100% 0, calc(100% - 7px) 100%, 0 100%)';
+
+interface TaperedBarProps {
+  ratio: number;
+  ghostRatio?: number;
+  heightClass: string;
+  fillClass: string;
+  ghostClass?: string;
+  trackClass?: string;
+  fillRef?: React.Ref<HTMLDivElement>;
+  ghostRef?: React.Ref<HTMLDivElement>;
+}
+
+const TaperedBar: React.FC<TaperedBarProps> = ({
+  ratio,
+  ghostRatio,
+  heightClass,
+  fillClass,
+  ghostClass = 'bg-amber-200/70',
+  trackClass = 'bg-[#090a0f]/85',
+  fillRef,
+  ghostRef,
+}) => {
+  const clamped = Math.max(0, Math.min(1, ratio));
+  const clampedGhost =
+    ghostRatio !== undefined ? Math.max(clamped, Math.min(1, ghostRatio)) : undefined;
+
+  return (
+    <div
+      className={`relative w-full overflow-hidden ${heightClass} ${trackClass}`}
+      style={{ clipPath: TAPER_CLIP }}
+    >
+      {clampedGhost !== undefined && (
+        <div
+          ref={ghostRef}
+          className={`absolute inset-0 origin-left transition-transform duration-150 will-change-transform ${ghostClass}`}
+          style={{ transform: `scaleX(${clampedGhost})` }}
+        />
+      )}
+      <div
+        ref={fillRef}
+        className={`absolute inset-0 origin-left will-change-transform ${fillClass}`}
+        style={{ transform: `scaleX(${clamped})` }}
+      />
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-white/15" />
+    </div>
+  );
+};
 
 export const GameHud: React.FC<GameHudProps> = ({
   hud,
@@ -67,7 +125,7 @@ export const GameHud: React.FC<GameHudProps> = ({
         <button
           type="button"
           onClick={onExitPhotoMode}
-          className="pointer-events-auto flex items-center gap-2 rounded border border-stone-600 bg-[#0d0f15]/90 px-4 py-2 text-xs font-medium text-stone-200 hover:border-amber-500 cursor-pointer"
+          className="pointer-events-auto flex items-center gap-2 border-b border-amber-400/70 bg-[#0b0c10]/85 px-5 py-2 text-xs font-medium text-stone-100 hover:text-amber-300 cursor-pointer transition-opacity duration-150"
         >
           <Camera className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
           <span>Exit Photo Mode</span>
@@ -76,12 +134,29 @@ export const GameHud: React.FC<GameHudProps> = ({
     );
   }
 
-  const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
-  const ghostPct = Math.max(hpPct, Math.min(100, (hud.ghostHp / Math.max(1, hud.maxHp)) * 100));
-  const stamPct = Math.max(0, Math.min(100, (hud.stamina / Math.max(1, hud.maxStamina)) * 100));
-  const ultPct = Math.max(0, Math.min(100, hud.ultimate));
-  const poisonPct = Math.max(0, Math.min(100, hud.poisonBuildup));
+  const hpRatio = Math.max(0, Math.min(1, hud.hp / Math.max(1, hud.maxHp)));
+  const ghostRatio = Math.max(hpRatio, Math.min(1, hud.ghostHp / Math.max(1, hud.maxHp)));
+  const stamRatio = Math.max(0, Math.min(1, hud.stamina / Math.max(1, hud.maxStamina)));
+  const ultRatio = Math.max(0, Math.min(1, hud.ultimate / 100));
+  const ultPct = Math.round(ultRatio * 100);
+  const poisonRatio = Math.max(0, Math.min(1, hud.poisonBuildup / 100));
   const resolveInfo = getResolveTitle(hud.resolve);
+
+  const vis = computeHudVisibilityState({
+    minimalHudFade: hud.minimalHudFade,
+    hp: hud.hp,
+    maxHp: hud.maxHp,
+    staminaActiveTimer: hud.staminaActiveTimer,
+    hasBoss: Boolean(hud.boss),
+    spiritRealmActive: Boolean(hud.spiritRealm?.active),
+    objectiveHighlightTimer: hud.objectiveHighlightTimer,
+    resolveExpandedTimer: hud.resolveExpandedTimer,
+    hasGrappleTarget: Boolean(hud.grappleTargetLabel),
+    grappleCooldown: hud.grappleCooldown,
+    hasPoison: hud.poisonBuildup > 0 || hud.isPoisoned,
+    hasDroppedShards: Boolean(hud.droppedShards),
+  });
+
   const healKey = formatKeyLabel(hud.keyBindings.heal);
   const ultKey = formatKeyLabel(hud.keyBindings.ultimate);
   const antKey = formatKeyLabel(hud.keyBindings.antidote);
@@ -92,406 +167,538 @@ export const GameHud: React.FC<GameHudProps> = ({
   const lightKey = formatKeyLabel(hud.keyBindings.lightAttack);
   const interactKey = formatKeyLabel(hud.keyBindings.interact);
 
+  // Strict Non-Overlapping Banner Priority: Tier 1 > Tier 2 > Tier 3
+  const showTier1 = Boolean(hud.bossBanner);
+  const showTier2 = !showTier1 && Boolean(hud.outcomeScene);
+  const showTier3 = !showTier1 && !showTier2 && Boolean(hud.toastMessage);
+
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 sm:p-4 md:p-5">
-      {/* Top Band: Left Vitality Cluster + Center Single Objective + Right Minimap & Controls */}
+      {/* TOP BAR: Sleek Souls-like Bars | Contextual Objective | Minimalist Map & Controls */}
       <div className="flex flex-col gap-1.5">
-        <div className="flex items-start justify-between gap-3">
-        {/* Top-Left: Health, Stamina, Ultimate, Flask Vials, Ash Shards, Poison, Grapple & Resolve */}
-        <div className="flex flex-col gap-1.5 min-w-[205px] sm:min-w-[245px] max-w-[300px]">
-          <div className="rounded border border-stone-700/60 bg-[#0d0f15]/90 px-3 py-2.5 shadow-lg">
-            {/* HP Bar with Ghost Trail */}
-            <div className="flex items-center justify-between text-xs mb-1">
-              <span className="font-semibold tracking-wider text-stone-300">VITALITY</span>
-              <span className="font-mono-nums text-stone-200 font-semibold">
-                {hud.hp} / {hud.maxHp}
-              </span>
-            </div>
-            <div className="relative h-3 w-full overflow-hidden rounded-sm bg-stone-900 border border-stone-800">
-              <div
-                className="absolute inset-y-0 left-0 bg-amber-300/60 transition-[width] duration-150"
-                style={{ width: `${ghostPct}%` }}
-              />
-              <div
-                className="absolute inset-y-0 left-0 bg-red-600"
-                style={{ width: `${hpPct}%` }}
-              />
-            </div>
-
-            {/* Stamina Bar */}
-            <div className="mt-2 flex items-center justify-between text-[11px] text-stone-400 mb-0.5">
-              <span>
-                STAMINA
-                {hud.isGuarding ? ' · GUARD' : hud.isSprinting ? ' · SPRINT' : ''}
-              </span>
-              <span className="font-mono-nums">{hud.stamina}</span>
-            </div>
-            <div className="relative h-2 w-full overflow-hidden rounded-sm bg-stone-900 border border-stone-800">
-              <div
-                className="absolute inset-y-0 left-0 bg-emerald-500"
-                style={{ width: `${stamPct}%` }}
-              />
-            </div>
-
-            {/* Ultimate Bar */}
-            <div className="mt-2 flex items-center justify-between text-[11px] mb-0.5">
-              <span className={ultPct >= 100 ? 'font-semibold text-amber-300' : 'text-stone-400'}>
-                {ultPct >= 100 ? `CELESTIAL WRATH [${ultKey}]` : 'CELESTIAL WRATH'}
-              </span>
-              <span className="font-mono-nums text-amber-300">{ultPct}%</span>
-            </div>
-            <div className="relative h-1.5 w-full overflow-hidden rounded-sm bg-stone-900 border border-stone-800">
-              <div
-                className="absolute inset-y-0 left-0 bg-amber-500"
-                style={{ width: `${ultPct}%` }}
-              />
-            </div>
-          </div>
-
-          {/* Flask Sockets, Antidote, Tonic & Ash Shards Row */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-stone-700/60 bg-[#0d0f15]/90 px-3 py-1.5 shadow">
+        <div className="flex items-start justify-between gap-4">
+          {/* Top-Left: Borderless Souls-like Tapered Bars & Contextual Status Strip */}
+          <div className="flex flex-col gap-1.5 min-w-[205px] sm:min-w-[260px] max-w-[300px]">
             <div
-              className="flex items-center gap-1"
-              aria-label={`Healing Flasks ${hud.flasks} of ${hud.maxFlasks}`}
+              className={`rounded-sm bg-gradient-to-r from-[#0b0c10]/80 via-[#0b0c10]/45 to-transparent pr-4 pl-1.5 py-1 transition-opacity duration-200 ${
+                vis.vitalityDimmed ? 'opacity-75' : 'opacity-100'
+              }`}
             >
-              {Array.from({ length: hud.maxFlasks }).map((_, idx) => {
-                const full = idx < hud.flasks;
-                return (
-                  <svg key={idx} viewBox="0 0 24 24" className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true">
-                    <path
-                      d="M9 3h6v3l3 5v8a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-8l3-5V3z"
-                      fill={full ? '#d97706' : '#18181b'}
-                      stroke={full ? '#fde68a' : '#52525b'}
-                      strokeWidth="1.8"
-                    />
-                    {full && <path d="M8 13h8v5H8z" fill="#fbbf24" />}
-                  </svg>
-                );
-              })}
-              <span className="ml-0.5 text-[10px] text-stone-400 font-mono-nums">[{healKey}]</span>
+              {/* Vitality Line */}
+              <div className="flex items-center justify-between text-[11px] mb-0.5 hud-stroke">
+                <span className="flex items-center gap-1.5 font-semibold tracking-wider text-stone-100">
+                  <Heart className="h-3 w-3 text-red-400" aria-hidden="true" />
+                  <span>VITALITY</span>
+                </span>
+                <span className="font-mono-nums text-stone-100 font-semibold">
+                  {hud.hp}/{hud.maxHp}
+                </span>
+              </div>
+              <TaperedBar
+                ratio={hpRatio}
+                ghostRatio={ghostRatio}
+                heightClass="h-2.5"
+                fillClass="bg-gradient-to-r from-red-700 to-red-500"
+              />
+
+              {/* Stamina Hairline (Fades smoothly when idle at 100%) */}
+              <div
+                className={`mt-1.5 transition-opacity duration-200 ${
+                  vis.staminaVisible ? 'opacity-100' : 'opacity-0'
+                }`}
+              >
+                <div className="flex items-center justify-between text-[10px] text-stone-200 mb-0.5 hud-stroke">
+                  <span className="flex items-center gap-1 font-medium tracking-wider">
+                    {hud.isGuarding ? (
+                      <Shield className="h-2.5 w-2.5 text-sky-300" aria-hidden="true" />
+                    ) : (
+                      <Zap className="h-2.5 w-2.5 text-emerald-400" aria-hidden="true" />
+                    )}
+                    <span>
+                      STAMINA{hud.isGuarding ? ' · GUARD' : hud.isSprinting ? ' · SPRINT' : ''}
+                    </span>
+                  </span>
+                  <span className="font-mono-nums">{hud.stamina}</span>
+                </div>
+                <TaperedBar
+                  ratio={stamRatio}
+                  heightClass="h-1.5"
+                  fillClass="bg-gradient-to-r from-emerald-600 to-emerald-400"
+                />
+              </div>
+
+              {/* Celestial Wrath Hairline + Level */}
+              <div className="mt-1.5 flex items-center gap-2.5">
+                <div className="flex-1">
+                  <TaperedBar
+                    ratio={ultRatio}
+                    heightClass="h-1"
+                    fillClass={ultPct >= 100 ? 'bg-amber-400' : 'bg-amber-600'}
+                  />
+                </div>
+                <span
+                  className={`flex items-center gap-1 text-[10px] font-mono-nums hud-stroke whitespace-nowrap ${
+                    ultPct >= 100 ? 'font-bold text-amber-300' : 'text-stone-200'
+                  }`}
+                >
+                  <Flame
+                    className={`h-3 w-3 ${ultPct >= 100 ? 'text-amber-300' : 'text-amber-500'}`}
+                    aria-hidden="true"
+                  />
+                  {ultPct >= 100 ? `WRATH READY [${ultKey}]` : `WRATH ${ultPct}%`}
+                </span>
+              </div>
+            </div>
+
+            {/* Inline Quick Slots & Shards (Zero Box Borders) */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1.5 text-xs hud-stroke">
+              <div
+                className="flex items-center gap-1"
+                aria-label={`Healing Flasks ${hud.flasks} of ${hud.maxFlasks}`}
+              >
+                {Array.from({ length: hud.maxFlasks }).map((_, idx) => {
+                  const full = idx < hud.flasks;
+                  return (
+                    <svg key={idx} viewBox="0 0 24 24" className="h-4 w-4" aria-hidden="true">
+                      <path
+                        d="M9 3h6v3l3 5v8a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-8l3-5V3z"
+                        fill={full ? '#d97706' : '#18181b'}
+                        stroke={full ? '#fde68a' : '#71717a'}
+                        strokeWidth="1.8"
+                      />
+                      {full && <path d="M8 13h8v5H8z" fill="#fbbf24" />}
+                    </svg>
+                  );
+                })}
+                <span className="text-[10px] text-stone-200 font-mono-nums">[{healKey}]</span>
+              </div>
+
               {hud.tonicCharges > 0 && (
                 <button
                   type="button"
                   onClick={onUseTonic}
-                  className="pointer-events-auto ml-1 rounded border border-sky-700/70 bg-sky-950/60 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 hover:border-sky-400 cursor-pointer"
+                  className="pointer-events-auto flex items-center gap-1 text-[11px] font-semibold text-sky-200 hover:text-sky-100 cursor-pointer"
                   title="Use Ash Tonic [V]"
                 >
-                  Tonic ×{hud.tonicCharges} [V]
+                  <Sparkles className="h-3 w-3 text-sky-300" aria-hidden="true" />
+                  <span>×{hud.tonicCharges} [V]</span>
                 </button>
               )}
+
               {hud.antidoteCharges > 0 && (
                 <button
                   type="button"
                   onClick={onUseAntidote}
                   data-testid="hud-antidote-btn"
-                  className={`pointer-events-auto ml-1 flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer ${
+                  className={`pointer-events-auto flex items-center gap-1 text-[11px] font-semibold cursor-pointer ${
                     hud.isPoisoned || hud.poisonBuildup > 0
-                      ? 'border-emerald-400 bg-emerald-950/90 text-emerald-100 ring-1 ring-emerald-400/75'
-                      : 'border-emerald-800/70 bg-emerald-950/50 text-emerald-300 hover:border-emerald-500'
+                      ? 'text-emerald-200 underline decoration-emerald-400 underline-offset-4'
+                      : 'text-emerald-300 hover:text-emerald-100'
                   }`}
                   title={`Drink Antidote Draught [${antKey}] — Purges Poison & Buildup`}
                 >
-                  <FlaskConical className="h-3 w-3" aria-hidden="true" />
+                  <FlaskConical className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>×{hud.antidoteCharges} [{antKey}]</span>
                 </button>
               )}
-            </div>
 
-            <div className="flex items-center gap-2 text-xs font-mono-nums">
-              <span data-testid="hud-shards" className="text-amber-300 font-semibold">
+              <span data-testid="hud-shards" className="font-mono-nums text-amber-200 font-semibold">
                 {hud.ashShards} Shards
               </span>
-              <span className="text-stone-400">Lv.{hud.level}</span>
+              <span className="font-mono-nums text-[11px] text-stone-200">Lv.{hud.level}</span>
             </div>
-          </div>
 
-          {/* Poison Buildup / Active Poison Warning */}
-          {(hud.poisonBuildup > 0 || hud.isPoisoned) && (
-            <div
-              data-testid="poison-meter"
-              className={`rounded border px-2.5 py-1.5 text-[11px] shadow ${
-                hud.isPoisoned
-                  ? 'border-emerald-500/80 bg-emerald-950/90 text-emerald-200'
-                  : 'border-emerald-800/70 bg-[#0d1512]/90 text-emerald-300'
-              }`}
-            >
-              <div className="flex items-center justify-between mb-1 font-semibold">
-                <span>{hud.isPoisoned ? 'POISONED (Healing -40%)' : 'POISON BUILDUP'}</span>
-                <span className="font-mono-nums">
-                  {hud.isPoisoned
-                    ? hud.antidoteCharges > 0
-                      ? `[${antKey}] Cure`
-                      : 'Seek Shrine'
-                    : `${Math.round(poisonPct)}%`}
-                </span>
-              </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-sm bg-stone-900">
-                <div
-                  className={hud.isPoisoned ? 'h-full bg-lime-400' : 'h-full bg-emerald-500'}
-                  style={{ width: `${hud.isPoisoned ? 100 : poisonPct}%` }}
+            {/* Contextual Poison Meter */}
+            {vis.poisonVisible && (
+              <div
+                data-testid="poison-meter"
+                className="pl-1.5 pr-4 py-1 bg-gradient-to-r from-[#091811]/85 to-transparent"
+              >
+                <div className="flex items-center justify-between text-[11px] font-semibold text-emerald-200 mb-0.5 hud-stroke">
+                  <span className="flex items-center gap-1">
+                    <AlertTriangle className="h-3 w-3 text-lime-300" aria-hidden="true" />
+                    <span>{hud.isPoisoned ? 'POISONED (Healing -40%)' : 'POISON BUILDUP'}</span>
+                  </span>
+                  <span className="font-mono-nums">
+                    {hud.isPoisoned
+                      ? hud.antidoteCharges > 0
+                        ? `[${antKey}] Cure`
+                        : 'Seek Shrine'
+                      : `${Math.round(poisonRatio * 100)}%`}
+                  </span>
+                </div>
+                <TaperedBar
+                  ratio={hud.isPoisoned ? 1 : poisonRatio}
+                  heightClass="h-1.5"
+                  fillClass={hud.isPoisoned ? 'bg-lime-400' : 'bg-emerald-400'}
                 />
               </div>
-            </div>
-          )}
+            )}
 
-          {/* Compact Spirit Grapple Indicator (Unlocked after Rootbound Saint) */}
-          {hud.hasSpiritGrapple && (
-            <div
-              data-testid="hud-grapple-badge"
-              className={`rounded border px-2.5 py-1 text-[11px] flex items-center justify-between shadow ${
-                hud.grappleTargetLabel
-                  ? 'border-teal-400/80 bg-teal-950/85 text-teal-100'
-                  : 'border-stone-700/70 bg-[#0d0f15]/90 text-stone-300'
-              }`}
-            >
-              <span className="flex items-center gap-1.5 font-medium truncate">
-                <Anchor className="h-3.5 w-3.5 text-teal-300 shrink-0" aria-hidden="true" />
-                <span className="truncate">
-                  {hud.grappleTargetLabel ? hud.grappleTargetLabel : 'Spirit Grapple'}
+            {/* Contextual Secondary Row: Resolve (Collapsed icon unless changed for 3s) + Grapple + Remnant */}
+            <div className="flex flex-wrap items-center gap-3 px-1.5 pt-0.5 text-[11px] hud-stroke">
+              <div
+                data-testid="hud-resolve-badge"
+                title={`Resolve ${hud.resolve}/100 (${resolveInfo.label}) — Shapes NPC trust, endings & rewards. Spare foes to raise; Absorb to darken.`}
+                className={`pointer-events-auto inline-flex items-center gap-1.5 transition-all duration-200 ${
+                  vis.resolveExpanded ? 'text-sky-100 font-semibold' : 'text-stone-200'
+                }`}
+              >
+                <Sparkles
+                  className={`h-3.5 w-3.5 ${
+                    resolveInfo.tone === 'mercy'
+                      ? 'text-sky-300'
+                      : resolveInfo.tone === 'ash'
+                      ? 'text-red-400'
+                      : 'text-amber-300'
+                  }`}
+                  aria-hidden="true"
+                />
+                {vis.resolveExpanded ? (
+                  <span className="font-mono-nums">
+                    Resolve: {hud.resolve} · {resolveInfo.label}
+                    {hud.lastResolveDelta !== 0
+                      ? ` (${hud.lastResolveDelta > 0 ? '+' : ''}${hud.lastResolveDelta})`
+                      : ''}
+                  </span>
+                ) : (
+                  <span className="sr-only">Resolve {hud.resolve}</span>
+                )}
+              </div>
+
+              {hud.hasSpiritGrapple && vis.grappleVisible && (
+                <div
+                  data-testid="hud-grapple-badge"
+                  className="inline-flex items-center gap-1 font-semibold text-teal-200"
+                >
+                  <Anchor className="h-3.5 w-3.5 text-teal-300" aria-hidden="true" />
+                  <span>
+                    {hud.grappleCooldown > 0
+                      ? `Grapple ${hud.grappleCooldown.toFixed(1)}s`
+                      : hud.grappleTargetLabel
+                      ? `${hud.grappleTargetLabel} [${grappleKey}]`
+                      : `Spirit Grapple [${grappleKey}]`}
+                  </span>
+                </div>
+              )}
+
+              {vis.remnantVisible && hud.droppedShards && (
+                <span className="inline-flex items-center gap-1 font-medium text-sky-200">
+                  <Compass className="h-3 w-3 text-sky-300" aria-hidden="true" />
+                  <span>Remnant: {hud.droppedShards.amount} Shards</span>
                 </span>
-              </span>
-              <span className="font-mono-nums text-[10px] font-semibold text-teal-300 shrink-0 ml-2">
-                {hud.grappleCooldown > 0 ? `${hud.grappleCooldown.toFixed(1)}s` : `[${grappleKey}]`}
-              </span>
-            </div>
-          )}
+              )}
 
-          {/* Compact Resolve Indicator (Collapsed unless expanded for 3s upon change) */}
+              {hud.invincible && (
+                <span className="inline-flex items-center gap-1 font-semibold text-sky-200">
+                  <Shield className="h-3 w-3 text-sky-300" aria-hidden="true" />
+                  <span>Invincible</span>
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Top-Center: Borderless Single-Line Objective (10s full opacity on new zone, then 75%; hidden in boss/spirit fights) */}
           <div
-            data-testid="hud-resolve-badge"
-            title={`Resolve ${hud.resolve}/100 (${resolveInfo.label}) — Shapes NPC trust, endings & rewards. Spare foes to raise; Absorb to darken.`}
-            className={`pointer-events-auto rounded border px-2.5 py-1 text-[11px] flex items-center justify-between transition-all ${
-              hud.resolveExpandedTimer > 0
-                ? 'border-sky-500/80 bg-sky-950/90 text-sky-100 shadow-lg'
-                : 'border-stone-800/80 bg-[#0d0f15]/85 text-stone-300'
+            className={`hidden md:flex flex-col items-center max-w-md pt-1 transition-opacity duration-200 ${
+              vis.objectiveMode === 'hidden'
+                ? 'opacity-0'
+                : vis.objectiveMode === 'settled'
+                ? 'opacity-75'
+                : 'opacity-100'
             }`}
           >
-            <span className="flex items-center gap-1.5 font-medium">
-              <Sparkles
-                className={`h-3 w-3 ${
-                  resolveInfo.tone === 'mercy'
-                    ? 'text-sky-300'
-                    : resolveInfo.tone === 'ash'
-                    ? 'text-red-400'
-                    : 'text-amber-300'
+            <div data-testid="main-objective" className="text-center hud-stroke">
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.2em] text-amber-300 mr-2">
+                <Compass className="h-3 w-3" aria-hidden="true" />
+                <span>Objective</span>
+              </span>
+              <span className="text-xs font-medium text-stone-100">{hud.mainObjective}</span>
+            </div>
+          </div>
+
+          {/* Top-Right: Discreet Utility Buttons + Minimalist Zone Projection */}
+          <div className="flex flex-col items-end gap-1.5">
+            <div className="flex items-center gap-1.5 pointer-events-auto">
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label="Open Inventory and Skills"
+                title="Codex & Inventory [Tab]"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onOpenMenu('inventory');
+                }}
+                className={`flex h-9 w-9 items-center justify-center rounded-sm bg-[#0b0c10]/65 text-stone-100 hover:text-amber-300 transition-opacity duration-150 cursor-pointer ${
+                  hud.tutorialStep === 'open_menus' &&
+                  (!hud.tutorialMenusVisited.inventory ||
+                    !hud.tutorialMenusVisited.skills ||
+                    !hud.tutorialMenusVisited.quests)
+                    ? 'ring-2 ring-amber-400 text-amber-300 opacity-100'
+                    : hud.minimalHudFade
+                    ? 'opacity-80 hover:opacity-100'
+                    : 'opacity-100'
                 }`}
-                aria-hidden="true"
-              />
-              <span>
-                {hud.resolveExpandedTimer > 0
-                  ? `Resolve: ${hud.resolve} · ${resolveInfo.label}`
-                  : 'Resolve'}
-              </span>
-            </span>
-            <span className="font-mono-nums font-semibold">
-              {hud.resolve}
-              {hud.resolveExpandedTimer > 0 && hud.lastResolveDelta !== 0
-                ? ` (${hud.lastResolveDelta > 0 ? '+' : ''}${hud.lastResolveDelta})`
-                : ''}
-            </span>
-          </div>
-
-          {hud.droppedShards && (
-            <div className="rounded border border-sky-700/60 bg-sky-950/80 px-2.5 py-1 text-[11px] font-medium text-sky-200">
-              Lost Remnant: {hud.droppedShards.amount} Shards
+              >
+                <Backpack className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label="Open World Map"
+                title="World Map [M]"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onOpenMenu('map');
+                }}
+                className={`flex h-9 w-9 items-center justify-center rounded-sm bg-[#0b0c10]/65 text-stone-100 hover:text-amber-300 transition-opacity duration-150 cursor-pointer ${
+                  hud.tutorialStep === 'open_menus' && !hud.tutorialMenusVisited.map
+                    ? 'ring-2 ring-amber-400 text-amber-300 opacity-100'
+                    : hud.minimalHudFade
+                    ? 'opacity-80 hover:opacity-100'
+                    : 'opacity-100'
+                }`}
+              >
+                <MapIcon className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label={muted ? 'Unmute Audio' : 'Mute Audio'}
+                title="Toggle Audio"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleMute();
+                }}
+                className={`flex h-9 w-9 items-center justify-center rounded-sm bg-[#0b0c10]/65 text-stone-100 hover:text-amber-300 transition-opacity duration-150 cursor-pointer ${
+                  hud.minimalHudFade ? 'opacity-80 hover:opacity-100' : 'opacity-100'
+                }`}
+              >
+                {muted ? (
+                  <VolumeX className="h-4 w-4 text-red-400" aria-hidden="true" />
+                ) : (
+                  <Volume2 className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label="Pause Game"
+                title="Pause & Codex [Esc]"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onOpenPause();
+                }}
+                className={`flex h-9 w-9 items-center justify-center rounded-sm bg-[#0b0c10]/65 text-stone-100 hover:text-amber-300 transition-opacity duration-150 cursor-pointer ${
+                  hud.tutorialStep === 'open_menus' && !hud.tutorialMenusVisited.pause
+                    ? 'ring-2 ring-amber-400 text-amber-300 opacity-100'
+                    : hud.minimalHudFade
+                    ? 'opacity-80 hover:opacity-100'
+                    : 'opacity-100'
+                }`}
+              >
+                <Pause className="h-4 w-4" aria-hidden="true" />
+              </button>
             </div>
-          )}
 
-          {hud.invincible && (
-            <div className="rounded border border-sky-600/60 bg-sky-950/80 px-2.5 py-1 text-[11px] font-semibold text-sky-200">
-              Debug Invincibility Active
-            </div>
-          )}
-        </div>
-
-        {/* Top-Center: ONE Clear Main Objective (Tablet / Desktop) */}
-        <div className="hidden md:flex flex-col items-center max-w-md pt-0.5">
-          <div
-            data-testid="main-objective"
-            className="rounded border border-stone-700/70 bg-[#0d0f15]/90 px-4 py-1.5 text-center shadow-lg"
-          >
-            <span className="text-[10px] font-semibold uppercase tracking-widest text-amber-400 mr-1.5">
-              Objective:
-            </span>
-            <span className="text-xs font-medium text-stone-200">{hud.mainObjective}</span>
-          </div>
-        </div>
-
-        {/* Top-Right: Minimap + Compact Square Controls */}
-        <div className="flex flex-col items-end gap-2">
-          <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label="Open Inventory and Skills"
-              title="Inventory & Skills [Tab]"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onOpenMenu('inventory');
-              }}
-              className={`flex h-9 w-9 items-center justify-center rounded border bg-[#0d0f15]/90 text-stone-200 hover:border-amber-500 hover:text-amber-300 cursor-pointer ${
-                hud.tutorialStep === 'open_menus' &&
-                (!hud.tutorialMenusVisited.inventory ||
-                  !hud.tutorialMenusVisited.skills ||
-                  !hud.tutorialMenusVisited.quests)
-                  ? 'border-amber-400 ring-2 ring-amber-400/50 animate-pulse text-amber-300'
-                  : 'border-stone-700/80'
+            {/* Minimalist Hairline Zone Projection */}
+            <div
+              className={`hidden sm:block bg-gradient-to-l from-[#0b0c10]/75 to-transparent pl-3 pr-1 py-1 transition-opacity duration-200 ${
+                vis.minimapDimmed ? 'opacity-55' : 'opacity-95'
               }`}
             >
-              <Backpack className="h-4 w-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label="Open World Map"
-              title="World Map [M]"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onOpenMenu('map');
-              }}
-              className={`flex h-9 w-9 items-center justify-center rounded border bg-[#0d0f15]/90 text-stone-200 hover:border-amber-500 hover:text-amber-300 cursor-pointer ${
-                hud.tutorialStep === 'open_menus' && !hud.tutorialMenusVisited.map
-                  ? 'border-amber-400 ring-2 ring-amber-400/50 animate-pulse text-amber-300'
-                  : 'border-stone-700/80'
-              }`}
-            >
-              <MapIcon className="h-4 w-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label={muted ? 'Unmute Audio' : 'Mute Audio'}
-              title="Toggle Audio"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onToggleMute();
-              }}
-              className="flex h-9 w-9 items-center justify-center rounded border border-stone-700/80 bg-[#0d0f15]/90 text-stone-200 hover:border-amber-500 hover:text-amber-300 cursor-pointer"
-            >
-              {muted ? (
-                <VolumeX className="h-4 w-4 text-red-400" aria-hidden="true" />
-              ) : (
-                <Volume2 className="h-4 w-4" aria-hidden="true" />
-              )}
-            </button>
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label="Pause Game"
-              title="Pause [Esc]"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onOpenPause();
-              }}
-              className={`flex h-9 w-9 items-center justify-center rounded border bg-[#0d0f15]/90 text-stone-200 hover:border-amber-500 hover:text-amber-300 cursor-pointer ${
-                hud.tutorialStep === 'open_menus' && !hud.tutorialMenusVisited.pause
-                  ? 'border-amber-400 ring-2 ring-amber-400/50 animate-pulse text-amber-300'
-                  : 'border-stone-700/80'
-              }`}
-            >
-              <Pause className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-
-          {/* Minimap Projection */}
-          <div className="hidden sm:block rounded border border-stone-700/70 bg-[#0d0f15]/90 p-2 shadow-lg">
-            <div className="flex items-center justify-between text-[10px] text-stone-400 mb-1 gap-3">
-              <span className="truncate max-w-[205px] font-medium text-stone-300">
-                {hud.zoneName}
-              </span>
-              <span className="font-mono-nums">
-                {hud.playerX},{hud.playerY}
-              </span>
-            </div>
-            <svg
-              viewBox={`0 0 ${WORLD_WIDTH_TILES} ${WORLD_HEIGHT_TILES}`}
-              className="h-10 w-60 bg-[#07080c] rounded-sm border border-stone-800"
-            >
-              {ROOM_ZONES.map((r) => {
-                const isTunnel = r.id === 'underground_tunnel';
-                return (
-                  <rect
-                    key={r.id}
-                    x={r.x1}
-                    y={isTunnel ? 24 : 0}
-                    width={r.x2 - r.x1}
-                    height={isTunnel ? 9 : 22}
-                    fill={hud.discoveredRooms.includes(r.id) ? r.ambientHue : '#0b0c12'}
-                    opacity="0.78"
-                  />
-                );
-              })}
-              <rect x="0" y="22" width={WORLD_WIDTH_TILES} height="2" fill="#27272a" />
-              <rect x={AWAKENING_LEVER_GATE_COL} y="16" width="2" height="6" fill="#92400e" />
-              {!hud.shortcutOpen && (
-                <rect x={SHORTCUT_GATE_COL} y="16" width="2" height="6" fill="#92400e" />
-              )}
-              {!hud.hasCryptKey && (
-                <rect x={CRYPT_GATE_COL} y="16" width="2.5" height="7" fill="#d97706" />
-              )}
-              {!hud.cryptPuzzleSolved && (
-                <rect x={CRYPT_PUZZLE_GATE_COL} y="16" width="2.5" height="7" fill="#38bdf8" />
-              )}
-              {!hud.sanctumGateOpen && (
-                <rect x={SANCTUM_GATE_COL} y="17" width="3" height="7" fill="#ef4444" />
-              )}
-              {!hud.villageNorthGateOpen && (
-                <rect x={SANCTUM_EAST_GATE_COL} y="17" width="3" height="7" fill="#f59e0b" />
-              )}
-              {!hud.hasSpiritGrapple && (
-                <rect x={SAINT_ARENA_GATE_COL} y="15" width="3" height="8" fill="#10b981" />
-              )}
-
-              {hud.minimapEntities.map((m, i) => {
-                if (m.kind === 'player') {
-                  return <circle key={i} cx={m.x} cy={m.y} r="5.5" fill="#38bdf8" />;
-                }
-                if (m.kind === 'remnant') {
-                  return <circle key={i} cx={m.x} cy={m.y} r="4.5" fill="#7dd3fc" />;
-                }
-                if (m.kind === 'shrine') {
+              <div className="flex items-center justify-between text-[10px] text-stone-200 mb-0.5 gap-3 hud-stroke">
+                <span className="truncate max-w-[190px] font-medium">{hud.zoneName}</span>
+                <span className="font-mono-nums text-stone-300">
+                  {hud.playerX},{hud.playerY}
+                </span>
+              </div>
+              <svg
+                viewBox={`0 0 ${WORLD_WIDTH_TILES} ${WORLD_HEIGHT_TILES}`}
+                className="h-9 w-56 bg-[#07080c]/80 border-b border-stone-700/70"
+              >
+                {ROOM_ZONES.map((r) => {
+                  const isTunnel = r.id === 'underground_tunnel';
                   return (
                     <rect
-                      key={i}
-                      x={m.x - 2.5}
-                      y={m.y - 4}
-                      width="5"
-                      height="6"
-                      fill="#fbbf24"
+                      key={r.id}
+                      x={r.x1}
+                      y={isTunnel ? 24 : 0}
+                      width={r.x2 - r.x1}
+                      height={isTunnel ? 9 : 22}
+                      fill={hud.discoveredRooms.includes(r.id) ? r.ambientHue : '#0b0c12'}
+                      opacity="0.72"
                     />
                   );
-                }
-                if (m.kind === 'boss') {
-                  return <circle key={i} cx={m.x} cy={m.y} r="4.2" fill="#ef4444" />;
-                }
-                return <circle key={i} cx={m.x} cy={m.y} r="2.2" fill="#f97316" opacity="0.8" />;
-              })}
-            </svg>
-          </div>
+                })}
+                <rect x="0" y="22" width={WORLD_WIDTH_TILES} height="2" fill="#27272a" />
+                <rect x={AWAKENING_LEVER_GATE_COL} y="16" width="2" height="6" fill="#92400e" />
+                {!hud.shortcutOpen && (
+                  <rect x={SHORTCUT_GATE_COL} y="16" width="2" height="6" fill="#92400e" />
+                )}
+                {!hud.hasCryptKey && (
+                  <rect x={CRYPT_GATE_COL} y="16" width="2.5" height="7" fill="#d97706" />
+                )}
+                {!hud.cryptPuzzleSolved && (
+                  <rect x={CRYPT_PUZZLE_GATE_COL} y="16" width="2.5" height="7" fill="#38bdf8" />
+                )}
+                {!hud.sanctumGateOpen && (
+                  <rect x={SANCTUM_GATE_COL} y="17" width="3" height="7" fill="#ef4444" />
+                )}
+                {!hud.villageNorthGateOpen && (
+                  <rect x={SANCTUM_EAST_GATE_COL} y="17" width="3" height="7" fill="#f59e0b" />
+                )}
+                {!hud.hasSpiritGrapple && (
+                  <rect x={SAINT_ARENA_GATE_COL} y="15" width="3" height="8" fill="#10b981" />
+                )}
+                {hud.minimapEntities.map((m, i) => {
+                  if (m.kind === 'player') {
+                    return <circle key={i} cx={m.x} cy={m.y} r="5.5" fill="#38bdf8" />;
+                  }
+                  if (m.kind === 'remnant') {
+                    return <circle key={i} cx={m.x} cy={m.y} r="4.5" fill="#7dd3fc" />;
+                  }
+                  if (m.kind === 'shrine') {
+                    return (
+                      <rect key={i} x={m.x - 2.5} y={m.y - 4} width="5" height="6" fill="#fbbf24" />
+                    );
+                  }
+                  if (m.kind === 'boss') {
+                    return <circle key={i} cx={m.x} cy={m.y} r="4.2" fill="#ef4444" />;
+                  }
+                  return <circle key={i} cx={m.x} cy={m.y} r="2.2" fill="#f97316" opacity="0.8" />;
+                })}
+              </svg>
+            </div>
           </div>
         </div>
 
-        {/* Compact single-line Main Objective on smaller mobile viewports */}
-        <div className="flex md:hidden justify-center">
+        {/* Mobile Objective Strip */}
+        <div
+          className={`flex md:hidden justify-center transition-opacity duration-200 ${
+            vis.objectiveMode === 'hidden'
+              ? 'opacity-0'
+              : vis.objectiveMode === 'settled'
+              ? 'opacity-75'
+              : 'opacity-100'
+          }`}
+        >
           <div
             data-testid="main-objective-mobile"
-            className="rounded border border-stone-700/70 bg-[#0d0f15]/90 px-3 py-1 text-center text-[11px] text-stone-200 truncate max-w-full"
+            className="text-center text-[11px] text-stone-100 truncate max-w-full hud-stroke"
           >
-            <span className="font-semibold text-amber-400 mr-1.5">Objective:</span>
+            <span className="font-semibold text-amber-300 mr-1.5 uppercase tracking-wider">
+              Objective:
+            </span>
             <span>{hud.mainObjective}</span>
           </div>
         </div>
       </div>
 
-      {/* Center Overlays: Spirit Realm Soul Integrity, Boss Intro Banner, Toast, QTE, Mercy Choice */}
-      <div className="flex flex-col items-center justify-center gap-3">
+      {/* UPPER-CENTER BANNER BAND: Strict Non-Overlapping Tiers + Interactive Combat Overlays */}
+      <div className="flex flex-col items-center justify-start gap-3">
+        {/* Tier 1: Theatrical Crest (Boss Intro / Major Zone / Unlock) */}
+        {showTier1 && hud.bossBanner && (
+          <div
+            data-testid="tier1-banner"
+            className="w-full max-w-2xl bg-gradient-to-r from-transparent via-[#0b0c10]/90 to-transparent py-3 px-6 text-center"
+          >
+            <div className="flex items-center justify-center gap-3 mb-1">
+              <span
+                className={`h-px w-14 ${
+                  hud.bossBanner.kind === 'zone' ? 'bg-teal-400/70' : 'bg-amber-400/70'
+                }`}
+              />
+              {hud.bossBanner.kind === 'zone' ? (
+                <Compass className="h-4 w-4 text-teal-300" aria-hidden="true" />
+              ) : (
+                <Flame className="h-4 w-4 text-amber-400" aria-hidden="true" />
+              )}
+              <span
+                className={`h-px w-14 ${
+                  hud.bossBanner.kind === 'zone' ? 'bg-teal-400/70' : 'bg-amber-400/70'
+                }`}
+              />
+            </div>
+            <h2
+              className={`font-display text-2xl sm:text-3xl md:text-4xl font-bold tracking-[0.12em] hud-stroke ${
+                hud.bossBanner.kind === 'zone' ? 'text-teal-100' : 'text-amber-100'
+              }`}
+            >
+              {hud.bossBanner.name}
+            </h2>
+            <p
+              className={`mt-1 text-xs uppercase tracking-[0.26em] font-semibold hud-stroke ${
+                hud.bossBanner.kind === 'zone' ? 'text-teal-300' : 'text-amber-300'
+              }`}
+            >
+              {hud.bossBanner.subtitle}
+            </p>
+          </div>
+        )}
+
+        {/* Tier 2: Outcome / Choice Echo (Resolve shifts, Mercy outcomes, Seals) */}
+        {showTier2 && hud.outcomeScene && (
+          <div
+            data-testid="outcome-scene-banner"
+            className={`max-w-xl bg-[#0b0c10]/88 border-l-4 px-6 py-3 text-left shadow-xl ${
+              hud.outcomeScene.tone === 'mercy'
+                ? 'border-sky-400 text-sky-100'
+                : hud.outcomeScene.tone === 'absorb'
+                ? 'border-red-500 text-red-100'
+                : hud.outcomeScene.tone === 'grapple'
+                ? 'border-teal-400 text-teal-100'
+                : 'border-amber-400 text-amber-100'
+            }`}
+          >
+            <div className="flex items-center gap-2 font-display text-base font-bold tracking-wider">
+              {hud.outcomeScene.tone === 'mercy' ? (
+                <Sparkles className="h-4 w-4 text-sky-300 shrink-0" aria-hidden="true" />
+              ) : hud.outcomeScene.tone === 'absorb' ? (
+                <Flame className="h-4 w-4 text-red-400 shrink-0" aria-hidden="true" />
+              ) : hud.outcomeScene.tone === 'grapple' ? (
+                <Anchor className="h-4 w-4 text-teal-300 shrink-0" aria-hidden="true" />
+              ) : (
+                <Shield className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
+              )}
+              <span>{hud.outcomeScene.title}</span>
+            </div>
+            <p className="mt-1 text-xs sm:text-sm text-stone-200">{hud.outcomeScene.line}</p>
+          </div>
+        )}
+
+        {/* Tier 3: Crisp Action Toast (1.6s routine / 3.0s first-time teaching hints) */}
+        {showTier3 && hud.toastMessage && (
+          <div
+            data-testid="tier3-toast"
+            className="bg-gradient-to-r from-transparent via-[#0b0c10]/85 to-transparent px-8 py-2 text-center"
+          >
+            <div className="inline-flex items-center gap-2 text-sm font-semibold tracking-wide text-stone-100 hud-stroke">
+              {hud.toastIsHint ? (
+                <Info className="h-4 w-4 text-teal-300 shrink-0" aria-hidden="true" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+              )}
+              <span>{hud.toastMessage}</span>
+            </div>
+            <div
+              className={`mx-auto mt-1 h-px w-48 ${
+                hud.toastIsHint
+                  ? 'bg-gradient-to-r from-transparent via-teal-400/80 to-transparent'
+                  : 'bg-gradient-to-r from-transparent via-amber-400/70 to-transparent'
+              }`}
+            />
+          </div>
+        )}
+
+        {/* Spirit Realm Soul Integrity Meter */}
         {hud.spiritRealm?.active && (
           <div
             data-testid="spirit-realm-hud"
-            className="w-full max-w-md rounded border border-sky-600/80 bg-[#0d0f15]/95 px-4 py-2.5 shadow-2xl"
+            className="w-full max-w-md bg-[#0b0c10]/90 border-t border-b border-sky-500/60 px-5 py-2.5 shadow-2xl"
           >
             <div className="flex items-center justify-between text-xs mb-1">
-              <span className="flex items-center gap-1.5 font-display font-bold text-sky-300">
+              <span className="flex items-center gap-1.5 font-display font-bold text-sky-200">
                 <Heart className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
                 {hud.spiritRealm.title}
               </span>
@@ -500,21 +707,12 @@ export const GameHud: React.FC<GameHudProps> = ({
                 {hud.spiritRealm.soulMaxHp}
               </span>
             </div>
-            <div className="h-2.5 w-full overflow-hidden rounded-sm bg-stone-900 border border-stone-800">
-              <div
-                className="h-full bg-sky-400 transition-[width] duration-75"
-                style={{
-                  width: `${Math.max(
-                    0,
-                    Math.min(
-                      100,
-                      (hud.spiritRealm.soulHp / Math.max(1, hud.spiritRealm.soulMaxHp)) * 100
-                    )
-                  )}%`,
-                }}
-              />
-            </div>
-            <p className="mt-1 text-center text-[11px] text-stone-400">
+            <TaperedBar
+              ratio={hud.spiritRealm.soulHp / Math.max(1, hud.spiritRealm.soulMaxHp)}
+              heightClass="h-2"
+              fillClass="bg-sky-400"
+            />
+            <p className="mt-1 text-center text-[11px] text-stone-200">
               {hud.spiritRealm.subtitle
                 ? `${hud.spiritRealm.subtitle} · Move with WASD / Arrows · Phase-Dash [${dashKey}]`
                 : `Move with WASD / Arrows · Phase-Dash [${dashKey}] to weave past embers`}
@@ -522,70 +720,33 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
         )}
 
-        {hud.outcomeScene && (
-          <div
-            data-testid="outcome-scene-banner"
-            className={`rounded border px-7 py-3 text-center shadow-2xl max-w-lg ${
-              hud.outcomeScene.tone === 'mercy'
-                ? 'border-sky-500/70 bg-sky-950/92 text-sky-100'
-                : hud.outcomeScene.tone === 'absorb'
-                ? 'border-red-600/70 bg-red-950/92 text-red-100'
-                : hud.outcomeScene.tone === 'grapple'
-                ? 'border-teal-500/80 bg-teal-950/92 text-teal-100'
-                : 'border-amber-600/70 bg-[#12141c]/95 text-amber-100'
-            }`}
-          >
-            <div className="font-display text-sm font-bold tracking-wider uppercase">
-              {hud.outcomeScene.title}
-            </div>
-            <p className="mt-1 text-xs text-stone-200">{hud.outcomeScene.line}</p>
-          </div>
-        )}
-
-        {hud.bossBanner && (
-          <div className="rounded border border-amber-700/60 bg-[#0d0f15]/95 px-10 py-4 text-center shadow-2xl">
-            <h2 className="font-display text-2xl md:text-3xl font-bold tracking-widest text-amber-200">
-              {hud.bossBanner.name}
-            </h2>
-            <p className="mt-1 text-xs uppercase tracking-[0.25em] text-amber-500">
-              {hud.bossBanner.subtitle}
-            </p>
-          </div>
-        )}
-
-        {hud.toastMessage && (
-          <div className="rounded border border-amber-600/50 bg-[#0d0f15]/92 px-5 py-2 text-xs font-medium tracking-wide text-amber-200 shadow-lg">
-            {hud.toastMessage}
-          </div>
-        )}
-
         {/* Active QTE Panel */}
         {hud.activeQte && (
           <div
             data-testid="qte-overlay"
-            className="pointer-events-auto w-full max-w-md rounded border-2 border-amber-500/80 bg-[#0d0f15]/96 p-4 shadow-2xl"
+            className="pointer-events-auto w-full max-w-md border-t-2 border-b border-amber-500/80 bg-[#0b0c10]/94 p-4 shadow-2xl"
           >
             <div className="flex items-center justify-between text-xs mb-1.5">
               <span className="font-display font-bold uppercase tracking-wider text-amber-300">
                 {hud.activeQte.title}
               </span>
-              <span className="font-mono-nums text-stone-400">
+              <span className="font-mono-nums text-stone-200">
                 {Math.round(hud.activeQte.timeLeftRatio * 100)}%
               </span>
             </div>
             <p className="text-xs text-stone-200 mb-3">{hud.activeQte.prompt}</p>
 
-            {/* Countdown strip */}
-            <div className="h-1.5 w-full overflow-hidden rounded-sm bg-stone-900 mb-3">
-              <div
-                className="h-full bg-red-500"
-                style={{ width: `${hud.activeQte.timeLeftRatio * 100}%` }}
+            <div className="mb-3">
+              <TaperedBar
+                ratio={hud.activeQte.timeLeftRatio}
+                heightClass="h-1.5"
+                fillClass="bg-red-500"
               />
             </div>
 
             {hud.activeQte.kind === 'timing' && (
               <div className="space-y-2.5">
-                <div className="relative h-5 w-full rounded border border-stone-700 bg-stone-900 overflow-hidden">
+                <div className="relative h-5 w-full bg-stone-900 overflow-hidden border-y border-stone-700">
                   <div
                     className="absolute inset-y-0 bg-emerald-500/45 border-x border-emerald-400"
                     style={{
@@ -605,7 +766,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <button
                   type="button"
                   onClick={() => onQteAction('hit')}
-                  className="w-full rounded border border-amber-500 bg-amber-700 py-2 text-xs font-bold text-stone-50 hover:bg-amber-600 cursor-pointer"
+                  className="w-full border border-amber-500 bg-amber-700 py-2 text-xs font-bold text-stone-50 hover:bg-amber-600 cursor-pointer"
                 >
                   Strike Now [{lightKey} / Space]
                 </button>
@@ -617,21 +778,21 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <button
                   type="button"
                   onClick={() => onQteAction('left')}
-                  className="rounded border border-stone-700 bg-stone-900 py-2 text-xs font-semibold text-stone-100 hover:border-amber-500 cursor-pointer"
+                  className="border border-stone-700 bg-stone-900 py-2 text-xs font-semibold text-stone-100 hover:border-amber-500 cursor-pointer"
                 >
                   ← Left [{leftKey}]
                 </button>
                 <button
                   type="button"
                   onClick={() => onQteAction('dash')}
-                  className="rounded border border-amber-500 bg-amber-700 py-2 text-xs font-bold text-stone-50 hover:bg-amber-600 cursor-pointer"
+                  className="border border-amber-500 bg-amber-700 py-2 text-xs font-bold text-stone-50 hover:bg-amber-600 cursor-pointer"
                 >
                   Dash [{dashKey}]
                 </button>
                 <button
                   type="button"
                   onClick={() => onQteAction('right')}
-                  className="rounded border border-stone-700 bg-stone-900 py-2 text-xs font-semibold text-stone-100 hover:border-amber-500 cursor-pointer"
+                  className="border border-stone-700 bg-stone-900 py-2 text-xs font-semibold text-stone-100 hover:border-amber-500 cursor-pointer"
                 >
                   Right [{rightKey}] →
                 </button>
@@ -640,16 +801,15 @@ export const GameHud: React.FC<GameHudProps> = ({
 
             {hud.activeQte.kind === 'mash' && (
               <div className="space-y-2.5">
-                <div className="h-4 w-full rounded border border-stone-700 bg-stone-900 overflow-hidden">
-                  <div
-                    className="h-full bg-amber-400 transition-[width] duration-75"
-                    style={{ width: `${hud.activeQte.progress * 100}%` }}
-                  />
-                </div>
+                <TaperedBar
+                  ratio={hud.activeQte.progress}
+                  heightClass="h-3.5"
+                  fillClass="bg-amber-400"
+                />
                 <button
                   type="button"
                   onClick={() => onQteAction('hit')}
-                  className="w-full rounded border border-amber-500 bg-amber-700 py-2 text-xs font-bold text-stone-50 hover:bg-amber-600 cursor-pointer"
+                  className="w-full border border-amber-500 bg-amber-700 py-2 text-xs font-bold text-stone-50 hover:bg-amber-600 cursor-pointer"
                 >
                   Break Free! [Mash {lightKey} or {interactKey}]
                 </button>
@@ -658,18 +818,17 @@ export const GameHud: React.FC<GameHudProps> = ({
 
             {hud.activeQte.kind === 'hold' && (
               <div className="space-y-2.5">
-                <div className="h-4 w-full rounded border border-stone-700 bg-stone-900 overflow-hidden">
-                  <div
-                    className="h-full bg-sky-400 transition-[width] duration-75"
-                    style={{ width: `${hud.activeQte.progress * 100}%` }}
-                  />
-                </div>
+                <TaperedBar
+                  ratio={hud.activeQte.progress}
+                  heightClass="h-3.5"
+                  fillClass="bg-sky-400"
+                />
                 <button
                   type="button"
                   onPointerDown={() => onVirtualAction('interact', true)}
                   onPointerUp={() => onVirtualAction('interact', false)}
                   onPointerLeave={() => onVirtualAction('interact', false)}
-                  className="w-full rounded border border-sky-500 bg-sky-800 py-2 text-xs font-bold text-stone-50 hover:bg-sky-700 cursor-pointer"
+                  className="w-full border border-sky-500 bg-sky-800 py-2 text-xs font-bold text-stone-50 hover:bg-sky-700 cursor-pointer"
                 >
                   Hold to Brace [Hold {interactKey} / {dashKey}]
                 </button>
@@ -683,7 +842,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                     key={c.id}
                     type="button"
                     onClick={() => onQteAction('choice', c.id)}
-                    className="rounded border border-amber-500/80 bg-[#171a24] py-2 px-3 text-xs font-semibold text-amber-200 hover:bg-amber-900/50 cursor-pointer"
+                    className="border border-amber-500/80 bg-[#171a24] py-2 px-3 text-xs font-semibold text-amber-200 hover:bg-amber-900/50 cursor-pointer"
                   >
                     {c.label}
                   </button>
@@ -697,10 +856,10 @@ export const GameHud: React.FC<GameHudProps> = ({
         {hud.mercyChoice && (
           <div
             data-testid="mercy-choice-overlay"
-            className="pointer-events-auto w-full max-w-2xl rounded border-2 border-amber-500/80 bg-[#0d0f15]/96 p-5 shadow-2xl"
+            className="pointer-events-auto w-full max-w-2xl border-y-2 border-amber-500/80 bg-[#0b0c10]/94 p-5 shadow-2xl"
           >
             <div className="text-center mb-4">
-              <div className="text-[11px] font-semibold uppercase tracking-[0.2em] text-amber-400">
+              <div className="text-[11px] font-semibold uppercase tracking-[0.22em] text-amber-300">
                 {hud.mercyChoice.title}
               </div>
               <h3 className="font-display text-xl font-bold text-stone-100 mt-1">
@@ -717,13 +876,13 @@ export const GameHud: React.FC<GameHudProps> = ({
               <button
                 type="button"
                 onClick={() => onMercyChoice('spared')}
-                className="rounded border border-sky-600/80 bg-sky-950/50 p-3 text-left hover:border-sky-400 hover:bg-sky-900/60 cursor-pointer"
+                className="border-l-2 border-sky-400 bg-sky-950/45 p-3 text-left hover:bg-sky-900/55 cursor-pointer"
               >
                 <div className="flex items-center gap-1.5 text-xs font-bold text-sky-200">
                   <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{hud.mercyChoice.spareLabel ?? '[1] Spare'}</span>
                 </div>
-                <p className="mt-1.5 text-[11px] leading-relaxed text-stone-300">
+                <p className="mt-1.5 text-[11px] leading-relaxed text-stone-200">
                   {hud.mercyChoice.spareSummary}
                 </p>
               </button>
@@ -731,13 +890,13 @@ export const GameHud: React.FC<GameHudProps> = ({
               <button
                 type="button"
                 onClick={() => onMercyChoice('defeated')}
-                className="rounded border border-amber-600/80 bg-amber-950/40 p-3 text-left hover:border-amber-400 hover:bg-amber-900/50 cursor-pointer"
+                className="border-l-2 border-amber-400 bg-amber-950/35 p-3 text-left hover:bg-amber-900/45 cursor-pointer"
               >
                 <div className="flex items-center gap-1.5 text-xs font-bold text-amber-200">
                   <Shield className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{hud.mercyChoice.defeatLabel ?? '[2] Defeat'}</span>
                 </div>
-                <p className="mt-1.5 text-[11px] leading-relaxed text-stone-300">
+                <p className="mt-1.5 text-[11px] leading-relaxed text-stone-200">
                   {hud.mercyChoice.defeatSummary}
                 </p>
               </button>
@@ -745,12 +904,13 @@ export const GameHud: React.FC<GameHudProps> = ({
               <button
                 type="button"
                 onClick={() => onMercyChoice('absorbed')}
-                className="rounded border border-red-600/80 bg-red-950/45 p-3 text-left hover:border-red-400 hover:bg-red-900/55 cursor-pointer"
+                className="border-l-2 border-red-500 bg-red-950/40 p-3 text-left hover:bg-red-900/50 cursor-pointer"
               >
                 <div className="flex items-center gap-1.5 text-xs font-bold text-red-200">
+                  <Flame className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{hud.mercyChoice.absorbLabel ?? '[3] Absorb Ember'}</span>
                 </div>
-                <p className="mt-1.5 text-[11px] leading-relaxed text-stone-300">
+                <p className="mt-1.5 text-[11px] leading-relaxed text-stone-200">
                   {hud.mercyChoice.absorbSummary}
                 </p>
               </button>
@@ -759,34 +919,37 @@ export const GameHud: React.FC<GameHudProps> = ({
         )}
       </div>
 
-      {/* Bottom Row: Prompts, Tutorial Hint, Boss Health Bar, Mobile Controls */}
+      {/* BOTTOM BAND: Single-Slot Prompts, Boss Souls Bar, Touch Controls */}
       <div className="flex flex-col items-center gap-2">
-        <div className="flex flex-wrap items-center justify-center gap-2">
-          {hud.interactPrompt && (
-            <button
-              type="button"
-              onClick={() => {
-                onVirtualAction('interact', true);
-                window.setTimeout(() => onVirtualAction('interact', false), 80);
-              }}
-              className="pointer-events-auto rounded border border-amber-500/70 bg-[#0d0f15]/95 px-4 py-1.5 text-xs font-semibold tracking-wide text-amber-200 shadow hover:border-amber-300 cursor-pointer"
-            >
-              {hud.interactPrompt}
-            </button>
-          )}
-          {hud.sparePrompt && (
-            <button
-              type="button"
-              onClick={onSpareNearby}
-              className="pointer-events-auto rounded border border-sky-500/80 bg-sky-950/90 px-4 py-1.5 text-xs font-semibold tracking-wide text-sky-200 shadow hover:border-sky-300 cursor-pointer"
-            >
-              {hud.sparePrompt}
-            </button>
-          )}
-        </div>
+        {(hud.interactPrompt || hud.sparePrompt) && (
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            {hud.interactPrompt && (
+              <button
+                type="button"
+                onClick={() => {
+                  onVirtualAction('interact', true);
+                  window.setTimeout(() => onVirtualAction('interact', false), 80);
+                }}
+                className="pointer-events-auto border-b border-amber-400/80 bg-[#0b0c10]/85 px-4 py-1.5 text-xs font-semibold tracking-wide text-amber-100 hover:text-amber-300 cursor-pointer"
+              >
+                {hud.interactPrompt}
+              </button>
+            )}
+            {hud.sparePrompt && (
+              <button
+                type="button"
+                onClick={onSpareNearby}
+                className="pointer-events-auto flex items-center gap-1.5 border-b border-sky-400/80 bg-[#0b0c10]/85 px-4 py-1.5 text-xs font-semibold tracking-wide text-sky-100 hover:text-sky-300 cursor-pointer"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
+                <span>{hud.sparePrompt}</span>
+              </button>
+            )}
+          </div>
+        )}
 
         {hud.cinematicCaption && (
-          <div className="rounded border border-amber-700/60 bg-[#0d0f15]/92 px-6 py-2 text-center text-sm font-display tracking-wide text-amber-200 shadow-xl">
+          <div className="bg-gradient-to-r from-transparent via-[#0b0c10]/85 to-transparent px-8 py-1.5 text-center text-sm font-display tracking-wide text-amber-100 hud-stroke">
             {hud.cinematicCaption}
           </div>
         )}
@@ -794,49 +957,46 @@ export const GameHud: React.FC<GameHudProps> = ({
         {hud.tutorialHint && !hud.cinematicCaption && !hud.boss && (
           <div
             data-testid="tutorial-hint"
-            className="rounded border border-stone-700/70 bg-[#0d0f15]/92 px-4 py-1.5 text-xs font-medium text-amber-100/95 shadow"
+            className="bg-gradient-to-r from-transparent via-[#0b0c10]/80 to-transparent px-6 py-1 text-center text-xs font-medium text-stone-100 hud-stroke"
           >
             {hud.tutorialHint}
           </div>
         )}
 
+        {/* Souls-like Bottom-Center Boss Vitality Bar */}
         {hud.boss && (
-          <div className="w-full max-w-2xl rounded border border-stone-700/80 bg-[#0d0f15]/95 px-4 py-2.5 shadow-2xl">
-            <div className="flex items-center justify-between text-xs mb-1">
+          <div className="w-full max-w-xl px-2 pb-1">
+            <div className="flex items-center justify-between text-xs mb-1 hud-stroke">
               <div className="flex items-center gap-2">
-                <span className="font-display font-bold tracking-wider text-stone-100">
+                <span className="font-display text-sm font-bold tracking-wider text-stone-100">
                   {hud.boss.name}
                 </span>
                 {hud.boss.phase >= 2 && (
-                  <span className="text-[11px] font-semibold text-red-400">
-                    · Phase {hud.boss.phase === 3 ? 'III' : 'II'}
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-300">
+                    <Flame className="h-3 w-3 text-amber-400" aria-hidden="true" />
+                    <span>Phase {hud.boss.phase === 3 ? 'III' : 'II'}</span>
                   </span>
                 )}
                 {hud.boss.stunned && (
-                  <span className="text-[11px] font-semibold text-sky-400">
-                    · {hud.boss.sparable ? 'Kneeling' : 'Staggered'}
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-300">
+                    <Sparkles className="h-3 w-3" aria-hidden="true" />
+                    <span>{hud.boss.sparable ? 'Kneeling' : 'Staggered'}</span>
                   </span>
                 )}
               </div>
-              <span className="font-mono-nums text-stone-300">
+              <span className="font-mono-nums text-stone-100">
                 {hud.boss.hp} / {hud.boss.maxHp}
               </span>
             </div>
-            <div className="h-3 w-full overflow-hidden rounded-sm bg-stone-900 border border-stone-800">
-              <div
-                className="h-full bg-red-600 transition-[width] duration-75"
-                style={{
-                  width: `${Math.max(
-                    0,
-                    Math.min(100, (hud.boss.hp / Math.max(1, hud.boss.maxHp)) * 100)
-                  )}%`,
-                }}
-              />
-            </div>
+            <TaperedBar
+              ratio={hud.boss.hp / Math.max(1, hud.boss.maxHp)}
+              heightClass="h-2.5"
+              fillClass="bg-gradient-to-r from-red-700 via-red-600 to-amber-600"
+            />
           </div>
         )}
 
-        {/* Mobile Touch Controls */}
+        {/* Mobile Touch Controls (>= 44px touch targets) */}
         <div className="flex w-full items-center justify-between md:hidden pointer-events-auto pt-1">
           <div className="flex items-center gap-1.5">
             <button
@@ -844,7 +1004,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               aria-label="Move Left"
               onTouchStart={() => onVirtualAction('left', true)}
               onTouchEnd={() => onVirtualAction('left', false)}
-              className="h-10 w-10 rounded border border-stone-700 bg-[#12141c]/90 text-xs font-bold text-stone-200"
+              className="h-11 min-w-[44px] rounded-sm bg-[#0b0c10]/80 border-b border-stone-600 text-xs font-bold text-stone-100"
             >
               ←
             </button>
@@ -853,7 +1013,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               aria-label="Move Right"
               onTouchStart={() => onVirtualAction('right', true)}
               onTouchEnd={() => onVirtualAction('right', false)}
-              className="h-10 w-10 rounded border border-stone-700 bg-[#12141c]/90 text-xs font-bold text-stone-200"
+              className="h-11 min-w-[44px] rounded-sm bg-[#0b0c10]/80 border-b border-stone-600 text-xs font-bold text-stone-100"
             >
               →
             </button>
@@ -861,7 +1021,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               type="button"
               aria-label="Interact"
               onClick={() => onVirtualAction('interact', true)}
-              className="h-10 px-2.5 rounded border border-amber-700 bg-[#12141c]/90 text-xs font-semibold text-amber-300"
+              className="h-11 min-w-[44px] px-2.5 rounded-sm bg-[#0b0c10]/80 border-b border-amber-500 text-xs font-semibold text-amber-200"
             >
               Use
             </button>
@@ -877,7 +1037,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   onVirtualAction('grapple', true);
                   window.setTimeout(() => onVirtualAction('grapple', false), 60);
                 }}
-                className="h-10 px-2 rounded border border-teal-600 bg-teal-950/85 text-xs font-semibold text-teal-200"
+                className="h-11 min-w-[44px] px-2.5 rounded-sm bg-[#0b0c10]/80 border-b border-teal-400 text-xs font-semibold text-teal-200"
               >
                 {grappleKey}
               </button>
@@ -887,7 +1047,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 type="button"
                 aria-label="Use Antidote"
                 onClick={onUseAntidote}
-                className="h-10 px-2 rounded border border-emerald-500 bg-emerald-950/85 text-xs font-semibold text-emerald-200"
+                className="h-11 min-w-[44px] px-2.5 rounded-sm bg-[#0b0c10]/80 border-b border-emerald-400 text-xs font-semibold text-emerald-200"
               >
                 Cure
               </button>
@@ -897,7 +1057,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               aria-label="Jump"
               onTouchStart={() => onVirtualAction('jump', true)}
               onTouchEnd={() => onVirtualAction('jump', false)}
-              className="h-10 px-2.5 rounded border border-stone-700 bg-[#12141c]/90 text-xs font-semibold text-stone-200"
+              className="h-11 min-w-[44px] px-2.5 rounded-sm bg-[#0b0c10]/80 border-b border-stone-600 text-xs font-semibold text-stone-100"
             >
               Jump
             </button>
@@ -906,7 +1066,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               aria-label="Dash"
               onTouchStart={() => onVirtualAction('dash', true)}
               onTouchEnd={() => onVirtualAction('dash', false)}
-              className="h-10 px-2.5 rounded border border-stone-700 bg-[#12141c]/90 text-xs font-semibold text-stone-200"
+              className="h-11 min-w-[44px] px-2.5 rounded-sm bg-[#0b0c10]/80 border-b border-stone-600 text-xs font-semibold text-stone-100"
             >
               Dash
             </button>
@@ -915,7 +1075,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               aria-label="Attack"
               onTouchStart={() => onVirtualAction('lightAttack', true)}
               onTouchEnd={() => onVirtualAction('lightAttack', false)}
-              className="h-10 px-2.5 rounded border border-amber-600 bg-amber-900/80 text-xs font-semibold text-amber-100"
+              className="h-11 min-w-[44px] px-2.5 rounded-sm bg-amber-900/80 border-b border-amber-400 text-xs font-semibold text-amber-100"
             >
               Hit
             </button>
@@ -924,7 +1084,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               aria-label="Parry"
               onTouchStart={() => onVirtualAction('parry', true)}
               onTouchEnd={() => onVirtualAction('parry', false)}
-              className="h-10 px-2.5 rounded border border-sky-700 bg-[#12141c]/90 text-xs font-semibold text-sky-300"
+              className="h-11 min-w-[44px] px-2.5 rounded-sm bg-[#0b0c10]/80 border-b border-sky-400 text-xs font-semibold text-sky-200"
             >
               Parry
             </button>

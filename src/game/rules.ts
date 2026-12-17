@@ -1,4 +1,5 @@
 import {
+  BANNER_DURATIONS,
   COMBAT,
   DEFAULT_ATTRIBUTES,
   DEFAULT_CHARACTER,
@@ -940,6 +941,8 @@ export function createFreshSaveData(
     sanctumPreludeSeen: false,
     heartRootDrillSeen: false,
     guardBreakHintSeen: false,
+    poisonHintSeen: false,
+    grappleHintSeen: false,
     resolveGuideUnlocked: false,
     anchorGrottoCleared: false,
     secretBarkBroken: false,
@@ -1050,10 +1053,88 @@ export function parseSaveData(raw: string | null): SaveDataV1 | null {
       villageNorthGateOpen: vaelkorDefeated ? true : Boolean(parsed.villageNorthGateOpen),
       sanctumPreludeSeen: vaelkorDefeated ? true : Boolean(parsed.sanctumPreludeSeen),
       miraAntidoteUnlocked: vaelkorDefeated ? true : Boolean(parsed.miraAntidoteUnlocked),
+      poisonHintSeen: Boolean(parsed.poisonHintSeen),
+      grappleHintSeen: Boolean(parsed.grappleHintSeen),
       resolveGuideUnlocked,
     };
   } catch {
     return null;
   }
 }
+
+export type BannerDurationKind =
+  | 'boss'
+  | 'milestone'
+  | 'outcome'
+  | 'outcome_extended'
+  | 'toast'
+  | 'teaching_hint';
+
+export function getBannerDuration(kind: BannerDurationKind): number {
+  switch (kind) {
+    case 'boss':
+      return BANNER_DURATIONS.tier1Boss;
+    case 'milestone':
+      return BANNER_DURATIONS.tier1Milestone;
+    case 'outcome':
+      return BANNER_DURATIONS.tier2Outcome;
+    case 'outcome_extended':
+      return BANNER_DURATIONS.tier2OutcomeExtended;
+    case 'teaching_hint':
+      return BANNER_DURATIONS.tier3TeachingHint;
+    case 'toast':
+    default:
+      return BANNER_DURATIONS.tier3Toast;
+  }
+}
+
+export interface HudVisibilityState {
+  vitalityDimmed: boolean;
+  staminaVisible: boolean;
+  objectiveMode: 'full' | 'settled' | 'hidden';
+  minimapDimmed: boolean;
+  resolveExpanded: boolean;
+  grappleVisible: boolean;
+  poisonVisible: boolean;
+  remnantVisible: boolean;
+}
+
+export function computeHudVisibilityState(params: {
+  minimalHudFade: boolean;
+  hp: number;
+  maxHp: number;
+  staminaActiveTimer: number;
+  hasBoss: boolean;
+  spiritRealmActive: boolean;
+  objectiveHighlightTimer: number;
+  resolveExpandedTimer: number;
+  hasGrappleTarget: boolean;
+  grappleCooldown: number;
+  hasPoison: boolean;
+  hasDroppedShards: boolean;
+}): HudVisibilityState {
+  const autoFade = params.minimalHudFade;
+  return {
+    vitalityDimmed:
+      autoFade &&
+      !params.hasBoss &&
+      !params.spiritRealmActive &&
+      params.hp >= params.maxHp &&
+      params.staminaActiveTimer <= 0,
+    staminaVisible: !autoFade || params.staminaActiveTimer > 0 || params.hasBoss,
+    objectiveMode: !autoFade
+      ? 'full'
+      : params.hasBoss || params.spiritRealmActive
+      ? 'hidden'
+      : params.objectiveHighlightTimer > 0
+      ? 'full'
+      : 'settled',
+    minimapDimmed: autoFade && (params.hasBoss || params.spiritRealmActive),
+    resolveExpanded: params.resolveExpandedTimer > 0,
+    grappleVisible: !autoFade || params.hasGrappleTarget || params.grappleCooldown > 0,
+    poisonVisible: params.hasPoison,
+    remnantVisible: params.hasDroppedShards,
+  };
+}
+
 

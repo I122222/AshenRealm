@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CharacterCreator } from './components/CharacterCreator';
 import { DialogueModal } from './components/DialogueModal';
 import { GameHud } from './components/GameHud';
@@ -84,18 +84,22 @@ export default function App() {
   }, []);
 
   const currentSave = save;
-  const stats = currentSave
-    ? computeEffectiveStats(
-        currentSave.character.origin,
-        currentSave.attributes,
-        currentSave.skills,
-        currentSave.equippedWeaponId,
-        currentSave.equippedArmorId,
-        currentSave.equippedRelicId,
-        currentSave.upgrades,
-        currentSave.absorbedAbilities
-      )
-    : null;
+  const stats = useMemo(
+    () =>
+      currentSave
+        ? computeEffectiveStats(
+            currentSave.character.origin,
+            currentSave.attributes,
+            currentSave.skills,
+            currentSave.equippedWeaponId,
+            currentSave.equippedArmorId,
+            currentSave.equippedRelicId,
+            currentSave.upgrades,
+            currentSave.absorbedAbilities
+          )
+        : null,
+    [currentSave]
+  );
 
   const handleStartOrContinue = () => {
     const eng = engineRef.current;

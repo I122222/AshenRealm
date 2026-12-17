@@ -76,6 +76,7 @@ export interface GameSettings {
   damageNumbers: boolean;
   autoLockOn: boolean;
   debugMode: boolean;
+  minimalHudFade: boolean;
   keyBindings: KeyBindings;
 }
 
@@ -313,6 +314,8 @@ export interface SaveDataV1 {
   sanctumPreludeSeen: boolean;
   heartRootDrillSeen: boolean;
   guardBreakHintSeen: boolean;
+  poisonHintSeen?: boolean;
+  grappleHintSeen?: boolean;
   resolveGuideUnlocked: boolean;
   anchorGrottoCleared: boolean;
   secretBarkBroken: boolean;
@@ -470,8 +473,12 @@ export interface HudSnapshot {
   cinematicCaption: string | null;
   outcomeScene: OutcomeSceneBanner | null;
   boss: BossHudInfo | null;
-  bossBanner: { name: string; subtitle: string } | null;
+  bossBanner: { name: string; subtitle: string; kind?: 'boss' | 'zone' | 'unlock' } | null;
   toastMessage: string | null;
+  toastIsHint: boolean;
+  minimalHudFade: boolean;
+  objectiveHighlightTimer: number;
+  staminaActiveTimer: number;
   activeQte: QteHudInfo | null;
   spiritRealm: SpiritRealmHudInfo | null;
   mercyChoice: MercyChoiceHudInfo | null;

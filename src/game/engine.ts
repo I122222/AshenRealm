@@ -1,6 +1,7 @@
 import { soundEngine } from './audio';
 import {
   ABSORBED_ABILITY_INFO,
+  BANNER_DURATIONS,
   COMBAT,
   DIFFICULTY_MODIFIERS,
   ITEM_CATALOG,
@@ -45,6 +46,7 @@ import {
   createFreshSaveData,
   evaluateQteSuccess,
   formatKeyLabel,
+  getBannerDuration,
   getEffectiveFlaskHeal,
   getLevelUpCost,
   getMainObjective,
@@ -174,9 +176,10 @@ export class AshenEngine {
   private captainArenaActive = false;
   private saintArenaActive = false;
   private bossBannerTimer = 0;
-  private bossBanner: { name: string; subtitle: string } | null = null;
+  private bossBanner: { name: string; subtitle: string; kind?: 'boss' | 'zone' | 'unlock' } | null = null;
   private toastMessage: string | null = null;
   private toastTimer = 0;
+  private toastIsHint = false;
   private pendingDeathTimer = 0;
   private pendingVictoryTimer = 0;
   private resolveExpandedTimer = 0;
@@ -184,6 +187,10 @@ export class AshenEngine {
   private outcomeScene: OutcomeSceneBanner | null = null;
   private outcomeSceneTimer = 0;
   private tetherRevealTimer = 0;
+  private objectiveHighlightTimer: number = BANNER_DURATIONS.objectiveZoneHighlight;
+  private lastObjectiveStr = '';
+  private lastRoomId = '';
+  private staminaActiveTimer = 0;
   private crumblePlatforms: CrumblePlatformSim[] = [];
   private activeGrappleTarget: GrappleTargetSim | null = null;
   private usedAntidoteCaches = new Set<string>();
@@ -432,7 +439,7 @@ export class AshenEngine {
     title: string,
     line: string,
     tone: OutcomeSceneBanner['tone'],
-    duration = 2.8
+    duration: number = BANNER_DURATIONS.tier2Outcome
   ): void {
     this.outcomeScene = { title, line, tone };
     this.outcomeSceneTimer = duration;
@@ -565,34 +572,36 @@ export class AshenEngine {
       }
     }
 
-    if (e.code === 'Tab' && (this.screen === 'playing' || this.screen === 'menu')) {
+    if (e.code === 'Tab' && (this.screen === 'playing' || this.screen === 'menu' || this.screen === 'paused')) {
       e.preventDefault();
       if (this.screen === 'playing') this.callbacks.onOpenMenuTab?.('inventory');
       else this.setScreen('playing');
       return;
     }
 
-    if (e.code === 'KeyM' && (this.screen === 'playing' || this.screen === 'menu')) {
+    if (e.code === 'KeyM' && (this.screen === 'playing' || this.screen === 'menu' || this.screen === 'paused')) {
       e.preventDefault();
       if (this.screen === 'playing') this.callbacks.onOpenMenuTab?.('map');
       else this.setScreen('playing');
       return;
     }
 
-    if (this.screen === 'playing') {
-      const boundCodes = Object.values(this.save.settings.keyBindings);
-      if (
-        boundCodes.includes(e.code) ||
-        e.code === 'ArrowLeft' ||
-        e.code === 'ArrowRight' ||
-        e.code === 'ArrowUp' ||
-        e.code === 'ArrowDown' ||
-        e.code === 'Space' ||
-        e.code === 'KeyC' ||
-        e.code === 'KeyV'
-      ) {
-        e.preventDefault();
-      }
+    if (this.screen !== 'playing') {
+      return;
+    }
+
+    const boundCodes = Object.values(this.save.settings.keyBindings);
+    if (
+      boundCodes.includes(e.code) ||
+      e.code === 'ArrowLeft' ||
+      e.code === 'ArrowRight' ||
+      e.code === 'ArrowUp' ||
+      e.code === 'ArrowDown' ||
+      e.code === 'Space' ||
+      e.code === 'KeyC' ||
+      e.code === 'KeyV'
+    ) {
+      e.preventDefault();
     }
 
     if (!this.keysDown.has(e.code)) {
@@ -602,7 +611,7 @@ export class AshenEngine {
   };
 
   private handleKeyUp = (e: KeyboardEvent) => {
-    if (this.keysDown.has(e.code)) {
+    if (this.screen === 'playing' && this.keysDown.has(e.code)) {
       this.keysJustReleased.add(e.code);
     }
     this.keysDown.delete(e.code);
@@ -800,6 +809,9 @@ export class AshenEngine {
     this.saintArenaActive = false;
     this.saintSummonedWraith = false;
     this.bossBanner = null;
+    this.toastMessage = null;
+    this.toastTimer = 0;
+    this.toastIsHint = false;
     this.pendingDeathTimer = 0;
     this.pendingVictoryTimer = 0;
     this.resolveExpandedTimer = 0;
@@ -807,6 +819,10 @@ export class AshenEngine {
     this.outcomeScene = null;
     this.outcomeSceneTimer = 0;
     this.tetherRevealTimer = 0;
+    this.objectiveHighlightTimer = BANNER_DURATIONS.objectiveZoneHighlight;
+    this.lastObjectiveStr = '';
+    this.lastRoomId = '';
+    this.staminaActiveTimer = 0;
     this.activeGrappleTarget = null;
     this.activeQte = null;
     this.spiritRealm = null;
@@ -860,11 +876,18 @@ export class AshenEngine {
     this.saintArenaActive = false;
     this.saintSummonedWraith = false;
     this.bossBanner = null;
+    this.toastMessage = null;
+    this.toastTimer = 0;
+    this.toastIsHint = false;
     this.pendingDeathTimer = 0;
     this.pendingVictoryTimer = 0;
     this.outcomeScene = null;
     this.outcomeSceneTimer = 0;
     this.tetherRevealTimer = 0;
+    this.objectiveHighlightTimer = BANNER_DURATIONS.objectiveZoneHighlight;
+    this.lastObjectiveStr = '';
+    this.lastRoomId = '';
+    this.staminaActiveTimer = 0;
     this.activeQte = null;
     this.spiritRealm = null;
     this.activeMercy = null;
@@ -1425,12 +1448,16 @@ export class AshenEngine {
       }
       const previewLabel =
         outcome === 'spared'
-          ? 'Mercy Preview (+15 Resolve in real fights)'
+          ? 'Mercy Preview (+15 Resolve in real fights) · Practice stats unchanged'
           : outcome === 'absorbed'
-          ? 'Absorb Preview (-18 Resolve in real fights)'
-          : 'Defeat Preview (0 Resolve in real fights)';
-      this.triggerOutcomeScene('Practice Complete · Resolve Unchanged', previewLabel, outcome === 'spared' ? 'mercy' : outcome === 'absorbed' ? 'absorb' : 'defeat', 2.4);
-      this.showToast('Practice Preview: Resolve & Shards unchanged');
+          ? 'Absorb Preview (-18 Resolve in real fights) · Practice stats unchanged'
+          : 'Defeat Preview (0 Resolve in real fights) · Practice stats unchanged';
+      this.triggerOutcomeScene(
+        'Practice Complete · Resolve Unchanged',
+        previewLabel,
+        outcome === 'spared' ? 'mercy' : outcome === 'absorbed' ? 'absorb' : 'defeat',
+        BANNER_DURATIONS.tier2Outcome
+      );
       this.pushHud(true);
       return;
     }
@@ -1486,12 +1513,11 @@ export class AshenEngine {
           : 'Ashbound Captain Defeated';
       const line =
         outcome === 'spared'
-          ? 'Serik lowers his blade and entrusts his Oath Ring & Crypt Key. Speak with Elder Oren in the village.'
+          ? 'Serik entrusts his Oath Ring & Crypt Key · Resolve Guide unlocked in Quests & Lore.'
           : outcome === 'absorbed'
-          ? 'You draw the ember from his armor. Speak with Elder Oren in the village when you return.'
-          : 'Serik falls at his post, leaving the Crypt Key behind. Elder Oren will hear of his vigil.';
-      this.triggerOutcomeScene(title, line, tone, 3.2);
-      this.showToast(`${title} · Resolve Guide Unlocked in Quests & Lore`);
+          ? 'You draw his ember · Resolve Guide unlocked in Quests & Lore.'
+          : 'Serik leaves the Crypt Key · Resolve Guide unlocked in Quests & Lore.';
+      this.triggerOutcomeScene(title, line, tone, BANNER_DURATIONS.tier2OutcomeExtended);
     } else if (bossKey === 'warden') {
       this.save.hasVillageSeal = true;
       if (!this.save.defeatedBosses.includes('warden_miniboss')) {
@@ -1514,11 +1540,10 @@ export class AshenEngine {
           : 'Crypt Warden Defeated';
       this.triggerOutcomeScene(
         title,
-        'The Village Seal rings clearly in your hand. Return to Elder Oren to unseal the Sanctum.',
+        'Village Seal reclaimed · Return to Elder Oren to unseal the Sanctum.',
         tone,
-        2.8
+        BANNER_DURATIONS.tier2Outcome
       );
-      this.showToast(`${title} · Village Seal Reclaimed!`);
     } else if (bossKey === 'vaelkor') {
       if (!this.save.defeatedBosses.includes('boss_vaelkor')) {
         this.save.defeatedBosses.push('boss_vaelkor');
@@ -1536,9 +1561,9 @@ export class AshenEngine {
           : outcome === 'absorbed'
           ? 'Vaelkor’s Ember Consumed (-25 Resolve)'
           : 'Vaelkor Felled',
-        'The eastern Sanctum gate unseals toward the Sanctum Threshold & Ashen Village North Gate.',
+        'The eastern Sanctum gate unseals toward Sanctum Threshold & Ashen Village.',
         tone,
-        3.0
+        BANNER_DURATIONS.tier2Outcome
       );
       this.pendingVictoryTimer = 0.8;
     } else if (bossKey === 'saint') {
@@ -1561,11 +1586,10 @@ export class AshenEngine {
           : 'Rootbound Husk Severed · Spirit Grapple Bound';
       this.triggerOutcomeScene(
         header,
-        `Luminous spirit silk binds to your gauntlet. Enter Anchor Grotto east and press [${gKey}] to Grapple.`,
+        `Spirit silk binds to your gauntlet · Enter Anchor Grotto east & press [${gKey}] to Grapple.`,
         'grapple',
-        3.8
+        BANNER_DURATIONS.tier2OutcomeExtended
       );
-      this.showToast(`Spirit Grapple Unlocked [${gKey}] · Anchor Grotto Open East`);
     }
 
     this.persistSave();
@@ -1932,9 +1956,10 @@ export class AshenEngine {
     this.cameraY = clamp(targetY, 0, Math.max(0, maxCamY));
   }
 
-  private showToast(msg: string): void {
+  private showToast(msg: string, isTeachingHint = false): void {
     this.toastMessage = msg;
-    this.toastTimer = 2.8;
+    this.toastIsHint = isTeachingHint;
+    this.toastTimer = getBannerDuration(isTeachingHint ? 'teaching_hint' : 'toast');
   }
 
   private loop = (ts: number) => {
@@ -2084,7 +2109,10 @@ export class AshenEngine {
 
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
-      if (this.toastTimer <= 0) this.toastMessage = null;
+      if (this.toastTimer <= 0) {
+        this.toastMessage = null;
+        this.toastIsHint = false;
+      }
     }
     if (this.bossBannerTimer > 0) {
       this.bossBannerTimer -= dt;
@@ -2092,6 +2120,14 @@ export class AshenEngine {
     }
     if (this.resolveExpandedTimer > 0) {
       this.resolveExpandedTimer = Math.max(0, this.resolveExpandedTimer - dt);
+    }
+    if (this.objectiveHighlightTimer > 0) {
+      this.objectiveHighlightTimer = Math.max(0, this.objectiveHighlightTimer - dt);
+    }
+    if (this.player.stamina < this.player.maxStamina - 0.5 || this.player.isGuarding || this.player.isSprinting) {
+      this.staminaActiveTimer = BANNER_DURATIONS.staminaIdleFade;
+    } else if (this.staminaActiveTimer > 0) {
+      this.staminaActiveTimer = Math.max(0, this.staminaActiveTimer - dt);
     }
     if (this.tetherRevealTimer > 0) {
       this.tetherRevealTimer = Math.max(0, this.tetherRevealTimer - dt);
@@ -2147,6 +2183,13 @@ export class AshenEngine {
     this.updateCrumblePlatforms(simDt);
     this.updatePlayer(simDt);
     this.activeGrappleTarget = this.computeActiveGrappleTarget();
+    if (this.activeGrappleTarget && this.save.hasSpiritGrapple && !this.save.grappleHintSeen) {
+      this.save.grappleHintSeen = true;
+      this.persistSave();
+      this.callbacks.onSaveChanged({ ...this.save });
+      const gKey = formatKeyLabel(this.save.settings.keyBindings.grapple);
+      this.showToast(`Press [${gKey}] to Grapple`, true);
+    }
     this.updateTutorialSequence(simDt);
     this.updateCryptTraps(simDt);
     this.updateEnemies(simDt);
@@ -3311,8 +3354,13 @@ export class AshenEngine {
         p.statuses.push({ type: 'poison', remaining: 8.5, tickTimer: 0, potency: 4 });
         soundEngine.playPlayerHurt();
         this.spawnFloatNumber(p.x + p.w * 0.5, p.y - 16, 'POISONED!', '#4ade80', 1.1);
-        const aKey = formatKeyLabel(this.save.settings.keyBindings.antidote);
-        this.showToast(`Poisoned! Press [${aKey}] for Antidote or cleanse at a Save Shrine`);
+        if (!this.save.poisonHintSeen) {
+          this.save.poisonHintSeen = true;
+          this.persistSave();
+          this.callbacks.onSaveChanged({ ...this.save });
+          const aKey = formatKeyLabel(this.save.settings.keyBindings.antidote);
+          this.showToast(`Poisoned! Press [${aKey}] for Antidote or cleanse at a Save Shrine`, true);
+        }
       }
     } else if (!p.statuses.some((s) => s.type === 'poison') && p.poisonBuildup > 0) {
       p.poisonBuildup = Math.max(0, p.poisonBuildup - 12 * dt);
@@ -3324,7 +3372,22 @@ export class AshenEngine {
     if (!this.save.discoveredRooms.includes(room.id)) {
       this.save.discoveredRooms.push(room.id);
       this.persistSave();
-      this.showToast(`Discovered: ${room.name}`);
+      const isMajorRegion =
+        room.id === 'courtyard' ||
+        room.id === 'crypt_entry' ||
+        room.id === 'sanctum' ||
+        room.id === 'forest_trail' ||
+        room.id === 'anchor_grotto';
+      if (isMajorRegion && !this.bossBanner) {
+        this.bossBanner = {
+          name: room.name,
+          subtitle: isForestRoom(room.id) ? 'Whispering Forest' : 'Ashen Realm',
+          kind: 'zone',
+        };
+        this.bossBannerTimer = getBannerDuration('milestone');
+      } else {
+        this.showToast(`Discovered: ${room.name}`);
+      }
     }
 
     if (
@@ -3347,8 +3410,9 @@ export class AshenEngine {
       this.bossBanner = {
         name: 'Ashbound Captain',
         subtitle: 'Fallen Watchman of the Graveyard',
+        kind: 'boss',
       };
-      this.bossBannerTimer = 3.2;
+      this.bossBannerTimer = getBannerDuration('boss');
       soundEngine.playTelegraph();
     }
 
@@ -3374,8 +3438,9 @@ export class AshenEngine {
         this.bossBanner = {
           name: 'Vaelkor, Herald of Ash',
           subtitle: 'Keeper of the Shattered Ember',
+          kind: 'boss',
         };
-        this.bossBannerTimer = 3.6;
+        this.bossBannerTimer = getBannerDuration('boss');
         soundEngine.playTelegraph();
       }
     }
@@ -3401,8 +3466,9 @@ export class AshenEngine {
         this.bossBanner = {
           name: 'The Rootbound Saint',
           subtitle: 'Shepherd of the Whispering Heart-Root',
+          kind: 'boss',
         };
-        this.bossBannerTimer = 3.6;
+        this.bossBannerTimer = getBannerDuration('boss');
         soundEngine.playTelegraph();
       }
     }
@@ -3733,7 +3799,7 @@ export class AshenEngine {
         this.save.guardBreakHintSeen = true;
         this.persistSave();
         this.callbacks.onSaveChanged({ ...this.save });
-        this.showToast('Guard broken — strike now.');
+        this.showToast('Guard broken — strike now.', true);
       }
       if (enemy.aiState !== 'stunned') {
         enemy.aiState = 'stunned';
@@ -4044,7 +4110,7 @@ export class AshenEngine {
               this.save.guardBreakHintSeen = true;
               this.persistSave();
               this.callbacks.onSaveChanged({ ...this.save });
-              this.showToast('Guard broken — strike now.');
+              this.showToast('Guard broken — strike now.', true);
             }
           }
         }
@@ -5699,6 +5765,11 @@ export class AshenEngine {
 
     const isPoisoned = p.statuses.some((s) => s.type === 'poison');
     const mainObjective = getMainObjective(this.save);
+    if (room.id !== this.lastRoomId || mainObjective !== this.lastObjectiveStr) {
+      this.lastRoomId = room.id;
+      this.lastObjectiveStr = mainObjective;
+      this.objectiveHighlightTimer = BANNER_DURATIONS.objectiveZoneHighlight;
+    }
     const qteKey = this.activeQte
       ? `${this.activeQte.id}:${Math.round(this.activeQte.progress * 100)}:${Math.round(this.activeQte.elapsed * 10)}`
       : '';
@@ -5740,8 +5811,12 @@ export class AshenEngine {
       cinematicCaption ?? '',
       this.outcomeScene?.title ?? '',
       activeBoss ? `${activeBoss.id}:${Math.round(activeBoss.hp)}:${activeBoss.phase}:${activeBoss.aiState}` : '',
-      this.bossBanner?.name ?? '',
+      this.bossBanner ? `${this.bossBanner.name}:${this.bossBanner.kind ?? 'boss'}` : '',
       this.toastMessage ?? '',
+      this.toastIsHint ? '1' : '0',
+      this.save.settings.minimalHudFade ? '1' : '0',
+      this.objectiveHighlightTimer > 0 ? '1' : '0',
+      this.staminaActiveTimer > 0 ? '1' : '0',
       qteKey,
       srKey,
       this.activeMercy?.enemyId ?? '',
@@ -5816,6 +5891,10 @@ export class AshenEngine {
         : null,
       bossBanner: this.bossBanner,
       toastMessage: this.toastMessage,
+      toastIsHint: this.toastIsHint,
+      minimalHudFade: this.save.settings.minimalHudFade,
+      objectiveHighlightTimer: this.objectiveHighlightTimer,
+      staminaActiveTimer: this.staminaActiveTimer,
       activeQte: this.activeQte
         ? {
             id: this.activeQte.id,

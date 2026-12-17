@@ -19,13 +19,13 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0b0c10]/88 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#08090d]/90 p-4"
       role="dialog"
       aria-modal="true"
       aria-label={isVictory ? 'Victory Summary' : 'Defeat Summary'}
     >
-      <div className="w-full max-w-lg rounded border border-stone-700/80 bg-[#12141c] p-7 text-center shadow-2xl">
-        <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded border border-amber-700/50 bg-[#0d0f15]">
+      <div className="w-full max-w-lg border-y sm:border border-stone-800 bg-[#0d0f14] p-7 text-center shadow-2xl">
+        <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center border-b border-amber-600/60">
           {isVictory ? (
             <Trophy className="h-6 w-6 text-amber-400" aria-hidden="true" />
           ) : (
@@ -40,7 +40,7 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
         >
           {isVictory ? summary.endingTitle ?? 'Herald of Ash Vanquished' : 'You Fell to the Ash'}
         </h2>
-        <p className="mt-2 text-sm leading-relaxed text-stone-400">
+        <p className="mt-2 text-sm leading-relaxed text-stone-300">
           {isVictory
             ? summary.endingSummary ??
               'You recovered the Dawnbreaker Fragment from Vaelkor in the Ashen Sanctum.'
@@ -52,13 +52,13 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
         </p>
 
         {!isVictory && summary.droppedShardsAmount && summary.droppedShardsAmount > 0 && (
-          <div className="mt-3 rounded border border-sky-700/60 bg-sky-950/40 px-3 py-2 text-xs text-sky-200">
+          <div className="mt-3 border-l-2 border-sky-400 bg-sky-950/30 px-3 py-2 text-left text-xs text-sky-200">
             {summary.droppedShardsAmount} Ash Shards remain at{' '}
             {summary.droppedShardsZone ?? summary.zoneReached} — return to reclaim them.
           </div>
         )}
 
-        <div className="my-6 grid grid-cols-2 sm:grid-cols-4 gap-3 rounded border border-stone-800 bg-[#0d0f15] p-4 font-mono-nums">
+        <div className="my-6 grid grid-cols-2 sm:grid-cols-4 divide-x divide-stone-800/80 border-y border-stone-800/80 py-3.5 font-mono-nums">
           <div>
             <div className="text-[11px] text-stone-400">Clear Time</div>
             <div className="text-base font-semibold text-stone-100">{summary.clearTimeSec}s</div>
@@ -83,7 +83,7 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
               type="button"
               data-start="true"
               onClick={onContinueToForest}
-              className="flex w-full sm:w-auto items-center justify-center gap-2 rounded border border-emerald-500/80 bg-emerald-700 px-6 py-2.5 text-sm font-semibold text-stone-50 hover:bg-emerald-600 cursor-pointer"
+              className="flex w-full sm:w-auto items-center justify-center gap-2 border border-emerald-500/80 bg-emerald-700 px-6 py-2.5 text-sm font-semibold text-stone-50 hover:bg-emerald-600 cursor-pointer whitespace-nowrap"
             >
               <span>Continue to Whispering Forest</span>
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -94,7 +94,7 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
             type="button"
             data-start={!isVictory ? 'true' : undefined}
             onClick={onPrimary}
-            className={`flex w-full sm:w-auto items-center justify-center gap-2 rounded border px-5 py-2.5 text-sm font-semibold cursor-pointer ${
+            className={`flex w-full sm:w-auto items-center justify-center gap-2 border px-5 py-2.5 text-sm font-semibold cursor-pointer whitespace-nowrap ${
               isVictory
                 ? 'border-amber-600/70 bg-amber-950/60 text-amber-200 hover:bg-amber-900/70'
                 : 'border-amber-500/80 bg-amber-700 text-stone-50 hover:bg-amber-600'
@@ -107,7 +107,7 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({
           <button
             type="button"
             onClick={onTitle}
-            className="w-full sm:w-auto rounded border border-stone-700 bg-stone-900 px-5 py-2.5 text-sm font-medium text-stone-300 hover:border-stone-500 hover:text-white cursor-pointer"
+            className="w-full sm:w-auto border border-stone-700 bg-stone-900 px-5 py-2.5 text-sm font-medium text-stone-200 hover:border-stone-500 hover:text-white cursor-pointer whitespace-nowrap"
           >
             Return to Title
           </button>

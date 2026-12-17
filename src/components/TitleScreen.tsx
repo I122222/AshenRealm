@@ -150,8 +150,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             <label
               className={`mt-1 flex items-center gap-2 text-xs ${
                 tutorialCompletedOnce
-                  ? 'text-stone-300 cursor-pointer hover:text-amber-200'
-                  : 'text-stone-500 cursor-not-allowed'
+                  ? 'text-stone-200 cursor-pointer hover:text-amber-200'
+                  : 'text-stone-400 cursor-not-allowed'
               }`}
             >
               <input
@@ -160,7 +160,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 disabled={!tutorialCompletedOnce}
                 checked={tutorialCompletedOnce && skipTutorialPreferred}
                 onChange={(e) => onToggleSkipTutorial(e.target.checked)}
-                className="accent-amber-500 disabled:opacity-40"
+                className="accent-amber-500 disabled:opacity-60"
               />
               <span>
                 {tutorialCompletedOnce
@@ -174,7 +174,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
       {/* Bottom single-line borderless control hint */}
       <div className="relative z-10 px-8 pb-6 md:px-14">
-        <p className="text-xs tracking-wide text-stone-400">
+        <p className="text-xs tracking-wide text-stone-300 hud-stroke">
           A / D Move · Space Jump · Shift Dash · J Light · K Heavy · L Parry · U Spirit Bolt · R Heal · Esc Pause
         </p>
       </div>

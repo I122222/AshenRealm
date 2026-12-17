@@ -159,8 +159,21 @@ export const DEFAULT_SETTINGS: GameSettings = {
   damageNumbers: true,
   autoLockOn: true,
   debugMode: false,
+  minimalHudFade: true,
   keyBindings: { ...DEFAULT_KEY_BINDINGS },
 };
+
+export const BANNER_DURATIONS = {
+  tier1Boss: 2.1,
+  tier1Milestone: 2.2,
+  tier2Outcome: 2.0,
+  tier2OutcomeExtended: 2.2,
+  tier3Toast: 1.6,
+  tier3TeachingHint: 3.0,
+  resolveExpanded: 3.0,
+  objectiveZoneHighlight: 10.0,
+  staminaIdleFade: 1.2,
+} as const;
 
 export const DIFFICULTY_MODIFIERS: Record<
   DifficultyMode,

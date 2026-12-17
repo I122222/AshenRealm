@@ -56,13 +56,13 @@ export const VendorModal: React.FC<VendorModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-[#0b0c10]/85 p-4"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-[#08090d]/88 p-4"
       role="dialog"
       aria-modal="true"
       aria-label={isBlacksmith ? 'Blacksmith Torin Forge' : 'Herbalist Mira Apothecary'}
     >
-      <div className="w-full max-w-2xl rounded border border-amber-700/60 bg-[#12141c] p-6 md:p-7 shadow-2xl">
-        <div className="flex items-start justify-between border-b border-stone-800 pb-4 mb-5">
+      <div className="w-full max-w-2xl max-h-[92vh] overflow-y-auto border-y sm:border border-amber-700/50 bg-[#0d0f14] p-6 md:p-7 shadow-2xl">
+        <div className="flex items-start justify-between border-b border-stone-800/90 pb-4 mb-5">
           <div className="flex items-center gap-3">
             {isBlacksmith ? (
               <Hammer className="h-6 w-6 text-amber-400" aria-hidden="true" />
@@ -73,7 +73,7 @@ export const VendorModal: React.FC<VendorModalProps> = ({
               <h2 className="font-display text-xl md:text-2xl font-bold text-stone-100">
                 {isBlacksmith ? 'Blacksmith Torin' : 'Herbalist Mira'}
               </h2>
-              <p className="text-xs text-stone-400">
+              <p className="text-xs text-stone-300">
                 {isBlacksmith
                   ? save.hasVillageSeal
                     ? '“The Village Seal turns the old bellows hot again. Masterwork steel is open to you.”'
@@ -89,7 +89,7 @@ export const VendorModal: React.FC<VendorModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 shrink-0">
             <span className="font-mono-nums text-xs font-semibold text-amber-300">
               {save.ashShards} Ash Shards
             </span>
@@ -97,7 +97,7 @@ export const VendorModal: React.FC<VendorModalProps> = ({
               type="button"
               aria-label="Close Vendor"
               onClick={onClose}
-              className="flex h-8 w-8 items-center justify-center rounded border border-stone-700 bg-stone-900 text-stone-300 hover:border-amber-500 cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center border border-stone-700 text-stone-300 hover:border-amber-500 hover:text-white cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -105,10 +105,10 @@ export const VendorModal: React.FC<VendorModalProps> = ({
         </div>
 
         {isBlacksmith ? (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {/* Weapon Temper */}
-              <div className="rounded border border-stone-800 bg-[#0d0f15] p-4 flex flex-col justify-between gap-3">
+              <div className="border-l-2 border-amber-500/70 bg-[#0a0c10] p-4 flex flex-col justify-between gap-3">
                 <div>
                   <div className="flex items-center justify-between text-xs">
                     <span className="flex items-center gap-1.5 font-semibold text-stone-100">
@@ -119,7 +119,7 @@ export const VendorModal: React.FC<VendorModalProps> = ({
                       Tier {save.upgrades.weaponTemper}/3
                     </span>
                   </div>
-                  <p className="mt-1.5 text-xs text-stone-400">
+                  <p className="mt-1.5 text-xs text-stone-300">
                     +5 Base Attack Power per tier across all equipped blades.
                   </p>
                 </div>
@@ -131,14 +131,14 @@ export const VendorModal: React.FC<VendorModalProps> = ({
                     save.ashShards < weaponCheck.cost
                   }
                   onClick={() => onPurchase('weaponTemper')}
-                  className={`w-full rounded border py-2 text-xs font-semibold ${
+                  className={`w-full border py-2 text-xs font-semibold whitespace-nowrap ${
                     weaponCheck.cost === null
-                      ? 'border-emerald-700/50 bg-emerald-950/30 text-emerald-300 cursor-default'
+                      ? 'border-emerald-700/60 text-emerald-300 cursor-default'
                       : weaponCheck.lockedBySeal
-                      ? 'border-stone-800 bg-stone-900 text-stone-400 cursor-not-allowed'
+                      ? 'border-stone-800 text-stone-400 cursor-not-allowed'
                       : save.ashShards >= weaponCheck.cost
                       ? 'border-amber-500/80 bg-amber-700 text-stone-50 hover:bg-amber-600 cursor-pointer'
-                      : 'border-stone-800 bg-stone-900 text-stone-500 cursor-not-allowed'
+                      : 'border-stone-800 text-stone-400 cursor-not-allowed'
                   }`}
                 >
                   {weaponCheck.cost === null
@@ -150,7 +150,7 @@ export const VendorModal: React.FC<VendorModalProps> = ({
               </div>
 
               {/* Armor Temper */}
-              <div className="rounded border border-stone-800 bg-[#0d0f15] p-4 flex flex-col justify-between gap-3">
+              <div className="border-l-2 border-sky-500/70 bg-[#0a0c10] p-4 flex flex-col justify-between gap-3">
                 <div>
                   <div className="flex items-center justify-between text-xs">
                     <span className="flex items-center gap-1.5 font-semibold text-stone-100">
@@ -161,7 +161,7 @@ export const VendorModal: React.FC<VendorModalProps> = ({
                       Tier {save.upgrades.armorTemper}/3
                     </span>
                   </div>
-                  <p className="mt-1.5 text-xs text-stone-400">
+                  <p className="mt-1.5 text-xs text-stone-300">
                     +12 Max Vitality and +3 Defense per tier.
                   </p>
                 </div>
@@ -173,14 +173,14 @@ export const VendorModal: React.FC<VendorModalProps> = ({
                     save.ashShards < armorCheck.cost
                   }
                   onClick={() => onPurchase('armorTemper')}
-                  className={`w-full rounded border py-2 text-xs font-semibold ${
+                  className={`w-full border py-2 text-xs font-semibold whitespace-nowrap ${
                     armorCheck.cost === null
-                      ? 'border-emerald-700/50 bg-emerald-950/30 text-emerald-300 cursor-default'
+                      ? 'border-emerald-700/60 text-emerald-300 cursor-default'
                       : armorCheck.lockedBySeal
-                      ? 'border-stone-800 bg-stone-900 text-stone-400 cursor-not-allowed'
+                      ? 'border-stone-800 text-stone-400 cursor-not-allowed'
                       : save.ashShards >= armorCheck.cost
                       ? 'border-amber-500/80 bg-amber-700 text-stone-50 hover:bg-amber-600 cursor-pointer'
-                      : 'border-stone-800 bg-stone-900 text-stone-500 cursor-not-allowed'
+                      : 'border-stone-800 text-stone-400 cursor-not-allowed'
                   }`}
                 >
                   {armorCheck.cost === null
@@ -193,24 +193,24 @@ export const VendorModal: React.FC<VendorModalProps> = ({
             </div>
 
             {/* Masterwork Village Seal Stock */}
-            <div className="border-t border-stone-800 pt-4">
-              <div className="flex items-center justify-between mb-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-400">
+            <div className="border-t border-stone-800/80 pt-4">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-300">
                   Village Seal Masterworks
                 </h3>
                 {!save.hasVillageSeal && (
-                  <span className="flex items-center gap-1 text-[11px] text-amber-400">
+                  <span className="flex items-center gap-1 text-[11px] text-amber-300">
                     <Lock className="h-3 w-3" aria-hidden="true" />
                     Unlocks after reclaiming Village Seal
                   </span>
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="rounded border border-stone-800 bg-[#0d0f15] p-3.5 flex flex-col justify-between gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="border-l-2 border-stone-700 bg-[#0a0c10] p-3.5 flex flex-col justify-between gap-2.5">
                   <div>
                     <div className="text-sm font-semibold text-stone-100">Sunforged Claymore</div>
-                    <p className="text-xs text-stone-400 mt-0.5">
+                    <p className="text-xs text-stone-300 mt-0.5">
                       +14 Attack Power &amp; ember spark on heavy strikes.
                     </p>
                   </div>
@@ -222,12 +222,12 @@ export const VendorModal: React.FC<VendorModalProps> = ({
                       save.ashShards < VENDOR_COSTS.sunforgedClaymore
                     }
                     onClick={() => onPurchase('buySunforged')}
-                    className={`w-full rounded border py-1.5 text-xs font-semibold ${
+                    className={`w-full border py-1.5 text-xs font-semibold whitespace-nowrap ${
                       hasSunforged
-                        ? 'border-emerald-700/50 bg-emerald-950/30 text-emerald-300 cursor-default'
+                        ? 'border-emerald-700/60 text-emerald-300 cursor-default'
                         : save.hasVillageSeal && save.ashShards >= VENDOR_COSTS.sunforgedClaymore
                         ? 'border-amber-500/80 bg-amber-700 text-stone-50 hover:bg-amber-600 cursor-pointer'
-                        : 'border-stone-800 bg-stone-900 text-stone-500 cursor-not-allowed'
+                        : 'border-stone-800 text-stone-400 cursor-not-allowed'
                     }`}
                   >
                     {hasSunforged
@@ -236,10 +236,10 @@ export const VendorModal: React.FC<VendorModalProps> = ({
                   </button>
                 </div>
 
-                <div className="rounded border border-stone-800 bg-[#0d0f15] p-3.5 flex flex-col justify-between gap-2.5">
+                <div className="border-l-2 border-stone-700 bg-[#0a0c10] p-3.5 flex flex-col justify-between gap-2.5">
                   <div>
                     <div className="text-sm font-semibold text-stone-100">Forgeguard Cuirass</div>
-                    <p className="text-xs text-stone-400 mt-0.5">
+                    <p className="text-xs text-stone-300 mt-0.5">
                       +9 Defense &amp; +35 Max Vitality against Vaelkor.
                     </p>
                   </div>
@@ -251,12 +251,12 @@ export const VendorModal: React.FC<VendorModalProps> = ({
                       save.ashShards < VENDOR_COSTS.ironBastionPlate
                     }
                     onClick={() => onPurchase('buyForgeguard')}
-                    className={`w-full rounded border py-1.5 text-xs font-semibold ${
+                    className={`w-full border py-1.5 text-xs font-semibold whitespace-nowrap ${
                       hasForgeguard
-                        ? 'border-emerald-700/50 bg-emerald-950/30 text-emerald-300 cursor-default'
+                        ? 'border-emerald-700/60 text-emerald-300 cursor-default'
                         : save.hasVillageSeal && save.ashShards >= VENDOR_COSTS.ironBastionPlate
                         ? 'border-amber-500/80 bg-amber-700 text-stone-50 hover:bg-amber-600 cursor-pointer'
-                        : 'border-stone-800 bg-stone-900 text-stone-500 cursor-not-allowed'
+                        : 'border-stone-800 text-stone-400 cursor-not-allowed'
                     }`}
                   >
                     {hasForgeguard
@@ -268,170 +268,166 @@ export const VendorModal: React.FC<VendorModalProps> = ({
             </div>
           </div>
         ) : (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {/* Flask Potency */}
-              <div className="rounded border border-stone-800 bg-[#0d0f15] p-4 flex flex-col justify-between gap-3">
-                <div>
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="flex items-center gap-1.5 font-semibold text-stone-100">
-                      <Flame className="h-4 w-4 text-amber-400" aria-hidden="true" />
-                      Flask Potency
-                    </span>
-                    <span className="font-mono-nums text-emerald-300">
-                      Lv.{save.upgrades.flaskPotency}/3
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-xs text-stone-400">
-                    +14 HP restored per Healing Flask charge.
-                  </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* Flask Potency */}
+            <div className="border-l-2 border-amber-500/70 bg-[#0a0c10] p-4 flex flex-col justify-between gap-3">
+              <div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="flex items-center gap-1.5 font-semibold text-stone-100">
+                    <Flame className="h-4 w-4 text-amber-400" aria-hidden="true" />
+                    Flask Potency
+                  </span>
+                  <span className="font-mono-nums text-emerald-300">
+                    Lv.{save.upgrades.flaskPotency}/3
+                  </span>
                 </div>
-                <button
-                  type="button"
-                  disabled={
-                    potencyCheck.cost === null ||
-                    potencyCheck.lockedBySeal ||
-                    save.ashShards < potencyCheck.cost
-                  }
-                  onClick={() => onPurchase('flaskPotency')}
-                  className={`w-full rounded border py-2 text-xs font-semibold ${
-                    potencyCheck.cost === null
-                      ? 'border-emerald-700/50 bg-emerald-950/30 text-emerald-300 cursor-default'
-                      : potencyCheck.lockedBySeal
-                      ? 'border-stone-800 bg-stone-900 text-stone-400 cursor-not-allowed'
-                      : save.ashShards >= potencyCheck.cost
-                      ? 'border-emerald-600 bg-emerald-700 text-stone-50 hover:bg-emerald-600 cursor-pointer'
-                      : 'border-stone-800 bg-stone-900 text-stone-500 cursor-not-allowed'
-                  }`}
-                >
-                  {potencyCheck.cost === null
-                    ? 'Max Potency'
+                <p className="mt-1.5 text-xs text-stone-300">
+                  +14 HP restored per Healing Flask charge.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={
+                  potencyCheck.cost === null ||
+                  potencyCheck.lockedBySeal ||
+                  save.ashShards < potencyCheck.cost
+                }
+                onClick={() => onPurchase('flaskPotency')}
+                className={`w-full border py-2 text-xs font-semibold whitespace-nowrap ${
+                  potencyCheck.cost === null
+                    ? 'border-emerald-700/60 text-emerald-300 cursor-default'
                     : potencyCheck.lockedBySeal
-                    ? 'Requires Village Seal'
-                    : `Distill (${potencyCheck.cost} Shards)`}
-                </button>
-              </div>
+                    ? 'border-stone-800 text-stone-400 cursor-not-allowed'
+                    : save.ashShards >= potencyCheck.cost
+                    ? 'border-emerald-600 bg-emerald-700 text-stone-50 hover:bg-emerald-600 cursor-pointer'
+                    : 'border-stone-800 text-stone-400 cursor-not-allowed'
+                }`}
+              >
+                {potencyCheck.cost === null
+                  ? 'Max Potency'
+                  : potencyCheck.lockedBySeal
+                  ? 'Requires Village Seal'
+                  : `Distill (${potencyCheck.cost} Shards)`}
+              </button>
+            </div>
 
-              {/* Extra Flask Capacity */}
-              <div className="rounded border border-stone-800 bg-[#0d0f15] p-4 flex flex-col justify-between gap-3">
-                <div>
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="flex items-center gap-1.5 font-semibold text-stone-100">
-                      <Sparkles className="h-4 w-4 text-amber-400" aria-hidden="true" />
-                      Extra Flasks
-                    </span>
-                    <span className="font-mono-nums text-emerald-300">
-                      +{save.upgrades.flaskCapacity}/2
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-xs text-stone-400">
-                    Carry +1 additional Healing Flask charge between shrines.
-                  </p>
+            {/* Extra Flask Capacity */}
+            <div className="border-l-2 border-amber-500/70 bg-[#0a0c10] p-4 flex flex-col justify-between gap-3">
+              <div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="flex items-center gap-1.5 font-semibold text-stone-100">
+                    <Sparkles className="h-4 w-4 text-amber-400" aria-hidden="true" />
+                    Extra Flasks
+                  </span>
+                  <span className="font-mono-nums text-emerald-300">
+                    +{save.upgrades.flaskCapacity}/2
+                  </span>
                 </div>
-                <button
-                  type="button"
-                  disabled={
-                    capCheck.cost === null ||
-                    capCheck.lockedBySeal ||
-                    save.ashShards < capCheck.cost
-                  }
-                  onClick={() => onPurchase('flaskCapacity')}
-                  className={`w-full rounded border py-2 text-xs font-semibold ${
-                    capCheck.cost === null
-                      ? 'border-emerald-700/50 bg-emerald-950/30 text-emerald-300 cursor-default'
-                      : capCheck.lockedBySeal
-                      ? 'border-stone-800 bg-stone-900 text-stone-400 cursor-not-allowed'
-                      : save.ashShards >= capCheck.cost
-                      ? 'border-emerald-600 bg-emerald-700 text-stone-50 hover:bg-emerald-600 cursor-pointer'
-                      : 'border-stone-800 bg-stone-900 text-stone-500 cursor-not-allowed'
-                  }`}
-                >
-                  {capCheck.cost === null
-                    ? 'Max Satchel'
+                <p className="mt-1.5 text-xs text-stone-300">
+                  Carry +1 additional Healing Flask charge between shrines.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={
+                  capCheck.cost === null ||
+                  capCheck.lockedBySeal ||
+                  save.ashShards < capCheck.cost
+                }
+                onClick={() => onPurchase('flaskCapacity')}
+                className={`w-full border py-2 text-xs font-semibold whitespace-nowrap ${
+                  capCheck.cost === null
+                    ? 'border-emerald-700/60 text-emerald-300 cursor-default'
                     : capCheck.lockedBySeal
-                    ? 'Requires Village Seal'
-                    : `Expand (${capCheck.cost} Shards)`}
-                </button>
-              </div>
+                    ? 'border-stone-800 text-stone-400 cursor-not-allowed'
+                    : save.ashShards >= capCheck.cost
+                    ? 'border-emerald-600 bg-emerald-700 text-stone-50 hover:bg-emerald-600 cursor-pointer'
+                    : 'border-stone-800 text-stone-400 cursor-not-allowed'
+                }`}
+              >
+                {capCheck.cost === null
+                  ? 'Max Satchel'
+                  : capCheck.lockedBySeal
+                  ? 'Requires Village Seal'
+                  : `Expand (${capCheck.cost} Shards)`}
+              </button>
+            </div>
 
-              {/* Ash Tonic Brew */}
-              <div className="rounded border border-stone-800 bg-[#0d0f15] p-4 flex flex-col justify-between gap-3">
-                <div>
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="flex items-center gap-1.5 font-semibold text-stone-100">
-                      <HeartPulse className="h-4 w-4 text-sky-400" aria-hidden="true" />
-                      Ash Tonic [V]
-                    </span>
-                    <span className="font-mono-nums text-sky-300">{save.tonicCharges}/3</span>
-                  </div>
-                  <p className="mt-1.5 text-xs text-stone-400">
-                    Instant +45 HP, full Stamina &amp; cures Burn/Curse.
-                  </p>
+            {/* Ash Tonic Brew */}
+            <div className="border-l-2 border-sky-500/70 bg-[#0a0c10] p-4 flex flex-col justify-between gap-3">
+              <div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="flex items-center gap-1.5 font-semibold text-stone-100">
+                    <HeartPulse className="h-4 w-4 text-sky-400" aria-hidden="true" />
+                    Ash Tonic [V]
+                  </span>
+                  <span className="font-mono-nums text-sky-300">{save.tonicCharges}/3</span>
                 </div>
-                <button
-                  type="button"
-                  disabled={
-                    save.tonicCharges >= 3 || save.ashShards < VENDOR_COSTS.tonicBrew
-                  }
-                  onClick={() => onPurchase('tonicBrew')}
-                  className={`w-full rounded border py-2 text-xs font-semibold ${
-                    save.tonicCharges >= 3
-                      ? 'border-sky-700/50 bg-sky-950/30 text-sky-300 cursor-default'
-                      : save.ashShards >= VENDOR_COSTS.tonicBrew
-                      ? 'border-sky-600 bg-sky-700 text-stone-50 hover:bg-sky-600 cursor-pointer'
-                      : 'border-stone-800 bg-stone-900 text-stone-500 cursor-not-allowed'
-                  }`}
-                >
-                  {save.tonicCharges >= 3
-                    ? 'Belt Full (3/3)'
-                    : `Brew (${VENDOR_COSTS.tonicBrew} Shards)`}
-                </button>
+                <p className="mt-1.5 text-xs text-stone-300">
+                  Instant +45 HP, full Stamina &amp; cures Burn/Curse.
+                </p>
               </div>
+              <button
+                type="button"
+                disabled={save.tonicCharges >= 3 || save.ashShards < VENDOR_COSTS.tonicBrew}
+                onClick={() => onPurchase('tonicBrew')}
+                className={`w-full border py-2 text-xs font-semibold whitespace-nowrap ${
+                  save.tonicCharges >= 3
+                    ? 'border-sky-700/60 text-sky-300 cursor-default'
+                    : save.ashShards >= VENDOR_COSTS.tonicBrew
+                    ? 'border-sky-600 bg-sky-700 text-stone-50 hover:bg-sky-600 cursor-pointer'
+                    : 'border-stone-800 text-stone-400 cursor-not-allowed'
+                }`}
+              >
+                {save.tonicCharges >= 3
+                  ? 'Belt Full (3/3)'
+                  : `Brew (${VENDOR_COSTS.tonicBrew} Shards)`}
+              </button>
+            </div>
 
-              {/* Antidote Draught */}
-              <div className="rounded border border-stone-800 bg-[#0d0f15] p-4 flex flex-col justify-between gap-3">
-                <div>
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="flex items-center gap-1.5 font-semibold text-stone-100">
-                      <FlaskConical className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-                      Antidote Draught [{formatKeyLabel(save.settings.keyBindings.antidote)}]
-                    </span>
-                    <span className="font-mono-nums text-emerald-300">{save.antidoteCharges}/4</span>
-                  </div>
-                  <p className="mt-1.5 text-xs text-stone-400">
-                    Purges Poison &amp; resets Mire spore buildup immediately.
-                  </p>
+            {/* Antidote Draught */}
+            <div className="border-l-2 border-emerald-500/70 bg-[#0a0c10] p-4 flex flex-col justify-between gap-3">
+              <div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="flex items-center gap-1.5 font-semibold text-stone-100">
+                    <FlaskConical className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+                    Antidote Draught [{formatKeyLabel(save.settings.keyBindings.antidote)}]
+                  </span>
+                  <span className="font-mono-nums text-emerald-300">{save.antidoteCharges}/4</span>
                 </div>
-                <button
-                  type="button"
-                  disabled={
-                    save.antidoteCharges >= 4 || save.ashShards < VENDOR_COSTS.antidoteDraught
-                  }
-                  onClick={() => onPurchase('antidoteDraught')}
-                  className={`w-full rounded border py-2 text-xs font-semibold ${
-                    save.antidoteCharges >= 4
-                      ? 'border-emerald-700/50 bg-emerald-950/30 text-emerald-300 cursor-default'
-                      : save.ashShards >= VENDOR_COSTS.antidoteDraught
-                      ? 'border-emerald-600 bg-emerald-700 text-stone-50 hover:bg-emerald-600 cursor-pointer'
-                      : 'border-stone-800 bg-stone-900 text-stone-500 cursor-not-allowed'
-                  }`}
-                >
-                  {save.antidoteCharges >= 4
-                    ? 'Satchel Full (4/4)'
-                    : `Distill Antidote (${VENDOR_COSTS.antidoteDraught} Shards)`}
-                </button>
+                <p className="mt-1.5 text-xs text-stone-300">
+                  Purges Poison &amp; resets Mire spore buildup immediately.
+                </p>
               </div>
+              <button
+                type="button"
+                disabled={
+                  save.antidoteCharges >= 4 || save.ashShards < VENDOR_COSTS.antidoteDraught
+                }
+                onClick={() => onPurchase('antidoteDraught')}
+                className={`w-full border py-2 text-xs font-semibold whitespace-nowrap ${
+                  save.antidoteCharges >= 4
+                    ? 'border-emerald-700/60 text-emerald-300 cursor-default'
+                    : save.ashShards >= VENDOR_COSTS.antidoteDraught
+                    ? 'border-emerald-600 bg-emerald-700 text-stone-50 hover:bg-emerald-600 cursor-pointer'
+                    : 'border-stone-800 text-stone-400 cursor-not-allowed'
+                }`}
+              >
+                {save.antidoteCharges >= 4
+                  ? 'Satchel Full (4/4)'
+                  : `Distill Antidote (${VENDOR_COSTS.antidoteDraught} Shards)`}
+              </button>
             </div>
           </div>
         )}
 
-        <div className="mt-5 flex justify-end border-t border-stone-800 pt-4">
+        <div className="mt-5 flex justify-end border-t border-stone-800/90 pt-4">
           <button
             type="button"
             onClick={onClose}
-            className="rounded border border-stone-600 bg-stone-800 px-5 py-2 text-xs font-semibold text-stone-100 hover:bg-stone-700 cursor-pointer"
+            className="border border-stone-600 bg-stone-800 px-5 py-2 text-xs font-semibold text-stone-100 hover:bg-stone-700 cursor-pointer whitespace-nowrap"
           >
-            Return to Village
+            Return to Village [Esc]
           </button>
         </div>
       </div>
