@@ -21,6 +21,8 @@ import type {
   ComputedStats,
   DifficultyMode,
   DroppedShardsState,
+  EnemyType,
+  HeartRootChoice,
   PlayerAttributes,
   ProfileMeta,
   QteKind,
@@ -37,6 +39,19 @@ import type {
 
 export function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
+}
+
+export function formatKeyLabel(code: string | undefined): string {
+  if (!code) return '?';
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  if (code === 'ShiftLeft' || code === 'ShiftRight') return 'Shift';
+  if (code === 'ControlLeft' || code === 'ControlRight') return 'Ctrl';
+  if (code === 'ArrowLeft') return 'Left';
+  if (code === 'ArrowRight') return 'Right';
+  if (code === 'ArrowUp') return 'Up';
+  if (code === 'ArrowDown') return 'Down';
+  return code;
 }
 
 export function getOriginBonus(origin: CharacterOrigin): {
@@ -118,6 +133,7 @@ export function computeEffectiveStats(
   const hasWardenBulwark = absorbedAbilities.includes('warden_bulwark');
   const hasCaptainCleave = absorbedAbilities.includes('captain_cleave');
   const hasVaelkorNova = absorbedAbilities.includes('vaelkor_nova');
+  const hasSaintRoots = absorbedAbilities.includes('saint_roots');
 
   const maxHp =
     110 +
@@ -126,7 +142,8 @@ export function computeEffectiveStats(
     (armor.maxHpBonus ?? 0) +
     (relic?.maxHpBonus ?? 0) +
     upgrades.armorTemper * 12 +
-    (hasWardenBulwark ? 30 : 0);
+    (hasWardenBulwark ? 30 : 0) +
+    (hasSaintRoots ? 25 : 0);
 
   const maxStamina = 90 + originBonus.staminaBonus + (attributes.endurance - 1) * 14;
   const staminaRegen =
@@ -143,10 +160,15 @@ export function computeEffectiveStats(
     (relic?.attackBonus ?? 0) +
     upgrades.weaponTemper * 5;
   const baseDamage = Math.round(
-    rawBaseDamage * (1 + skills.keen_edge * 0.14 + (hasCaptainCleave ? 0.18 : 0))
+    rawBaseDamage *
+      (1 + skills.keen_edge * 0.14 + (hasCaptainCleave ? 0.18 : 0) + (hasSaintRoots ? 0.1 : 0))
   );
 
-  const critChance = clamp(0.08 + originBonus.critBonus + skills.keen_edge * 0.05, 0, 0.75);
+  const critChance = clamp(
+    0.08 + originBonus.critBonus + skills.keen_edge * 0.05 + (weapon.critBonus ?? 0),
+    0,
+    0.75
+  );
   const critMultiplier = 1.65;
   const defense =
     (armor.defenseBonus ?? 0) +
@@ -163,7 +185,27 @@ export function computeEffectiveStats(
   const maxFlasks = 3 + skills.ember_flask + upgrades.flaskCapacity;
   const flaskHealAmount = 52 + skills.ember_flask * 15 + upgrades.flaskPotency * 14;
   const burnDuration = skills.cinder_brand > 0 ? 1.5 + skills.cinder_brand * 1.5 : 0;
-  const ultimateMultiplier = 1 + skills.celestial_wrath * 0.22 + (hasVaelkorNova ? 0.35 : 0);
+  const ultimateMultiplier =
+    1 +
+    skills.celestial_wrath * 0.22 +
+    (hasVaelkorNova ? 0.35 : 0) +
+    (relic?.ultimateBonus ?? 0);
+
+  const poisonResist = clamp(
+    (skills.mire_ward ?? 0) * 0.18 +
+      (armor.poisonResist ?? 0) +
+      (relic?.poisonResist ?? 0) +
+      (hasSaintRoots ? 0.18 : 0),
+    0,
+    0.78
+  );
+  const grappleReach = COMBAT.baseGrappleReach + (skills.spirit_tether ?? 0) * 45;
+  const grappleCooldown = Math.max(
+    0.45,
+    COMBAT.baseGrappleCooldown * Math.pow(0.84, skills.spirit_tether ?? 0)
+  );
+  const riposteBonus = 1 + (skills.thistle_riposte ?? 0) * 0.18;
+  const rangedBonusMult = 1 + (skills.verdant_focus ?? 0) * 0.14;
 
   return {
     maxHp,
@@ -179,6 +221,11 @@ export function computeEffectiveStats(
     flaskHealAmount,
     burnDuration,
     ultimateMultiplier,
+    poisonResist,
+    grappleReach,
+    grappleCooldown,
+    riposteBonus,
+    rangedBonusMult,
   };
 }
 
@@ -218,6 +265,97 @@ export function checkParrySuccess(
   return parryActiveTimer > 0 && parryActiveTimer <= parryWindow;
 }
 
+export function applyPoisonExposure(
+  currentBuildup: number,
+  alreadyPoisoned: boolean,
+  rawExposure: number,
+  poisonResist: number
+): { buildup: number; poisoned: boolean; justTriggered: boolean } {
+  if (alreadyPoisoned) {
+    return { buildup: 100, poisoned: true, justTriggered: false };
+  }
+  const scaledGain = rawExposure * (1 - clamp(poisonResist, 0, 0.78));
+  const nextBuildup = clamp(currentBuildup + scaledGain, 0, 100);
+  if (nextBuildup >= 100) {
+    return { buildup: 100, poisoned: true, justTriggered: true };
+  }
+  return { buildup: nextBuildup, poisoned: false, justTriggered: false };
+}
+
+export function getEffectiveFlaskHeal(baseHeal: number, isPoisoned: boolean): number {
+  return isPoisoned ? Math.max(1, Math.round(baseHeal * 0.6)) : baseHeal;
+}
+
+export function applyShieldImpact(
+  currentCracks: number,
+  poiseHits: number,
+  isHeavyOrParry: boolean,
+  firstCrackHintAlreadyShown: boolean
+): {
+  shieldCracks: number;
+  poiseHits: number;
+  justCracked: boolean;
+  showFirstCrackHint: boolean;
+  triggeredStagger: boolean;
+} {
+  if (!isHeavyOrParry) {
+    return {
+      shieldCracks: currentCracks,
+      poiseHits,
+      justCracked: false,
+      showFirstCrackHint: false,
+      triggeredStagger: false,
+    };
+  }
+  const nextCracks = Math.min(3, currentCracks + 1);
+  const nextPoise = poiseHits + 1;
+  const triggeredStagger = nextCracks >= 2 && nextPoise >= 2;
+  return {
+    shieldCracks: triggeredStagger ? 3 : nextCracks,
+    poiseHits: triggeredStagger ? 0 : nextPoise,
+    justCracked: nextCracks > currentCracks,
+    showFirstCrackHint: !firstCrackHintAlreadyShown && nextCracks >= 1,
+    triggeredStagger,
+  };
+}
+
+export function isLowHpMercyThreshold(hp: number, maxHp: number): boolean {
+  return maxHp > 0 && hp > 0 && hp <= maxHp * 0.15;
+}
+
+export interface GrappleCandidate {
+  id: string;
+  x: number;
+  y: number;
+  kind: 'anchor' | 'switch' | 'enemy';
+  label: string;
+}
+
+export function selectBestGrappleTarget(
+  originX: number,
+  originY: number,
+  facing: 1 | -1,
+  reach: number,
+  candidates: GrappleCandidate[]
+): GrappleCandidate | null {
+  let best: GrappleCandidate | null = null;
+  let bestScore = Infinity;
+  for (const c of candidates) {
+    const dx = c.x - originX;
+    const dy = c.y - originY;
+    const dist = Math.hypot(dx, dy);
+    if (dist > reach || dist < 18) continue;
+    const wrongDirPenalty = Math.sign(dx) !== 0 && Math.sign(dx) !== facing ? 130 : 0;
+    const kindBonus = c.kind === 'anchor' || c.kind === 'switch' ? -35 : 0;
+    const score = dist + wrongDirPenalty + kindBonus;
+    if (score < bestScore) {
+      bestScore = score;
+      best = c;
+    }
+  }
+  return best;
+}
+
 export function tickStatusEffects(
   effects: StatusEffectState[],
   dt: number
@@ -244,7 +382,7 @@ export function tickStatusEffects(
 }
 
 export function isSolidTile(tile: number): boolean {
-  return tile === 1 || tile === 3;
+  return tile === 1 || tile === 3 || tile === 5;
 }
 
 export function isOneWayTile(tile: number): boolean {
@@ -252,7 +390,15 @@ export function isOneWayTile(tile: number): boolean {
 }
 
 export function isHazardTile(tile: number): boolean {
-  return tile === 4;
+  return tile === 4 || tile === 8;
+}
+
+export function isPoisonTile(tile: number): boolean {
+  return tile === 6;
+}
+
+export function isWaterTile(tile: number): boolean {
+  return tile === 7;
 }
 
 export function getTileAt(map: TileMapData, tx: number, ty: number): number {
@@ -282,6 +428,8 @@ export function resolveTileCollision(
   onWallRight: boolean;
   hitCeiling: boolean;
   touchedHazard: boolean;
+  touchedPoison: boolean;
+  inWater: boolean;
 } {
   const ts = map.tileSize;
   let x = rect.x + vx * dt;
@@ -293,6 +441,8 @@ export function resolveTileCollision(
   let grounded = false;
   let hitCeiling = false;
   let touchedHazard = false;
+  let touchedPoison = false;
+  let inWater = false;
 
   const sampleTile = (tx: number, ty: number) => {
     const raw = getTileAt(map, tx, ty);
@@ -312,6 +462,7 @@ export function resolveTileCollision(
     const rightTile = Math.floor((x + rect.w) / ts);
     for (let ty = topTile; ty <= bottomTile; ty++) {
       const tile = sampleTile(rightTile, ty);
+      if (isHazardTile(tile)) touchedHazard = true;
       if (isSolidTile(tile)) {
         x = rightTile * ts - rect.w;
         nextVx = 0;
@@ -323,6 +474,7 @@ export function resolveTileCollision(
     const leftTile = Math.floor(x / ts);
     for (let ty = topTile; ty <= bottomTile; ty++) {
       const tile = sampleTile(leftTile, ty);
+      if (isHazardTile(tile)) touchedHazard = true;
       if (isSolidTile(tile)) {
         x = (leftTile + 1) * ts;
         nextVx = 0;
@@ -365,6 +517,8 @@ export function resolveTileCollision(
       if (isHazardTile(tile)) {
         touchedHazard = true;
       }
+      if (isPoisonTile(tile)) touchedPoison = true;
+      if (isWaterTile(tile)) inWater = true;
       if (isSolidTile(tile)) {
         y = footTile * ts - rect.h;
         nextVy = 0;
@@ -394,12 +548,13 @@ export function resolveTileCollision(
     }
   }
 
-  // Hazard overlap probe
+  // Hazard / poison / water overlap probe
   const centerTx = Math.floor((x + rect.w * 0.5) / ts);
   const footProbeTy = Math.floor((y + rect.h - 2) / ts);
-  if (isHazardTile(sampleTile(centerTx, footProbeTy))) {
-    touchedHazard = true;
-  }
+  const centerTile = sampleTile(centerTx, footProbeTy);
+  if (isHazardTile(centerTile)) touchedHazard = true;
+  if (isPoisonTile(centerTile)) touchedPoison = true;
+  if (isWaterTile(centerTile)) inWater = true;
 
   return {
     x,
@@ -411,6 +566,8 @@ export function resolveTileCollision(
     onWallRight,
     hitCeiling,
     touchedHazard,
+    touchedPoison,
+    inWater,
   };
 }
 
@@ -433,8 +590,16 @@ export function getMainObjective(save: SaveDataV1): string {
       return 'Speak with Elder Oren to decide how Ashen Village prepares for Vaelkor';
     case 'enter_sanctum':
       return 'Pass the opened Sanctum Gate and defeat Vaelkor';
+    case 'return_village_forest':
+      return 'Cross the Sanctum Threshold back to Elder Oren in Ashen Village';
+    case 'enter_forest':
+      return 'Check Herbalist Mira for Antidotes and enter the North Gate into Whispering Forest';
+    case 'confront_saint':
+      return 'Explore Whispering Forest and confront The Rootbound Saint in Heart-Root Arena';
+    case 'anchor_grotto':
+      return `Use Spirit Grapple [${formatKeyLabel(save.settings.keyBindings.grapple)}] through Anchor Grotto to open the Canopy Shortcut`;
     case 'complete':
-      return 'Dawnbreaker Fragment reclaimed · Opening Chapter Complete';
+      return 'Whispering Forest Cleared · Revisit Ashen Village with Spirit Grapple or await Deeper Realms';
   }
 }
 
@@ -445,6 +610,32 @@ export function getResolveTitle(resolve: number): {
   if (resolve >= 70) return { label: 'Merciful Light', tone: 'mercy' };
   if (resolve >= 35) return { label: 'Steadfast Sentinel', tone: 'balanced' };
   return { label: 'Ashen Usurper', tone: 'ash' };
+}
+
+export function recordBestiarySighting(save: SaveDataV1, type: EnemyType): boolean {
+  if (type === 'dummy' || type === 'construct' || type === 'target') return false;
+  if (!save.bestiarySeen.includes(type)) {
+    save.bestiarySeen.push(type);
+    return true;
+  }
+  return false;
+}
+
+export function recordBestiaryResolution(save: SaveDataV1, type: EnemyType): boolean {
+  if (type === 'dummy' || type === 'construct' || type === 'target') return false;
+  recordBestiarySighting(save, type);
+  const firstComplete = !save.bestiaryDefeated.includes(type);
+  if (firstComplete) {
+    save.bestiaryDefeated.push(type);
+  }
+  save.bestiaryKills[type] = (save.bestiaryKills[type] ?? 0) + 1;
+  return firstComplete;
+}
+
+export function getBestiaryStage(save: SaveDataV1, type: EnemyType): 'unknown' | 'seen' | 'complete' {
+  if (save.bestiaryDefeated.includes(type)) return 'complete';
+  if (save.bestiarySeen.includes(type)) return 'seen';
+  return 'unknown';
 }
 
 export function calculateDeathAshShardDrop(
@@ -481,13 +672,14 @@ export function recoverDroppedAshShards(
 }
 
 export function applyBossMercyOutcome(
-  bossKey: 'captain' | 'warden' | 'vaelkor',
+  bossKey: 'captain' | 'warden' | 'vaelkor' | 'saint',
   outcome: BossOutcome
 ): {
   resolveDelta: number;
   bonusShards: number;
   absorbedAbility: AbsorbedAbilityId | null;
   unlockedItems: string[];
+  heartRootChoice?: HeartRootChoice;
 } {
   if (bossKey === 'captain') {
     if (outcome === 'spared') {
@@ -536,6 +728,34 @@ export function applyBossMercyOutcome(
       bonusShards: 320,
       absorbedAbility: null,
       unlockedItems: ['cinder_edge', 'warden_plate', 'lore_herald'],
+    };
+  }
+
+  if (bossKey === 'saint') {
+    if (outcome === 'spared') {
+      return {
+        resolveDelta: 18,
+        bonusShards: 320,
+        absorbedAbility: null,
+        unlockedItems: ['cleansed_sap_core'],
+        heartRootChoice: 'purified',
+      };
+    }
+    if (outcome === 'absorbed') {
+      return {
+        resolveDelta: -22,
+        bonusShards: 260,
+        absorbedAbility: 'saint_roots',
+        unlockedItems: ['heart_root_sigil'],
+        heartRootChoice: 'claimed',
+      };
+    }
+    return {
+      resolveDelta: 0,
+      bonusShards: 520,
+      absorbedAbility: null,
+      unlockedItems: [],
+      heartRootChoice: 'severed',
     };
   }
 
@@ -608,7 +828,7 @@ export function computeVictoryEnding(save: SaveDataV1): {
       endingId: 'merciful_dawn',
       endingTitle: 'Dawn of Forgiven Ash',
       endingSummary:
-        'You stayed your blade and rekindled Vaelkor’s humanity. Guided by your high Resolve, Ashen Village steps into a quiet, unbroken dawn.',
+        'You stayed your blade and rekindled Vaelkor’s humanity. Guided by your high Resolve, the eastern Sanctum gate unseals toward Ashen Village’s North Gate and Whispering Forest.',
     };
   }
   if (vOutcome === 'absorbed' || save.resolve < 35) {
@@ -616,14 +836,14 @@ export function computeVictoryEnding(save: SaveDataV1): {
       endingId: 'ashen_usurper',
       endingTitle: 'Crown of the Ashen Usurper',
       endingSummary:
-        'You consumed the shattered ember within Vaelkor’s chest. The curse obeys your hand—yet the village watches its new sovereign in hushed dread.',
+        'You consumed the shattered ember within Vaelkor’s chest. Beyond the Sanctum Threshold lies the northern passage into Whispering Forest.',
     };
   }
   return {
     endingId: 'guardian_balance',
     endingTitle: 'Vow of the Sentinel',
     endingSummary:
-      'You felled Vaelkor in honorable combat and claimed the Dawnbreaker Fragment, freeing Ashen Village to mend what the Decay scarred.',
+      'You felled Vaelkor in honorable combat and claimed the Dawnbreaker Fragment. The eastern Sanctum path now loops back to Ashen Village and Whispering Forest.',
   };
 }
 
@@ -700,6 +920,7 @@ export function createFreshSaveData(
     chapelTrialCleared: false,
     upgrades: { ...DEFAULT_UPGRADES },
     tonicCharges: 0,
+    antidoteCharges: 0,
     absorbedAbilities: [],
     bossOutcomes: {},
     sparedEnemyCount: 0,
@@ -712,6 +933,27 @@ export function createFreshSaveData(
     defeatedBosses: [],
     shortcutOpen: false,
     awakeningGateOpen: skipNow,
+    villageNorthGateOpen: false,
+    forestShortcutOpen: false,
+    hasSpiritGrapple: false,
+    heartRootChoice: 'none',
+    sanctumPreludeSeen: false,
+    heartRootDrillSeen: false,
+    guardBreakHintSeen: false,
+    resolveGuideUnlocked: false,
+    anchorGrottoCleared: false,
+    secretBarkBroken: false,
+    elderOrenForestSceneSeen: false,
+    elderOrenCaptainReactionSeen: false,
+    miraAntidoteUnlocked: false,
+    miraForestWarned: false,
+    wrenQuestStage: 'none',
+    collectedGlowcaps: [],
+    veyraQuestStage: 'none',
+    cleansedTotems: [],
+    bestiarySeen: [],
+    bestiaryDefeated: [],
+    bestiaryKills: {},
     spokenToOren: false,
     spokenToOrenTutorial: skipNow,
     tutorialCompletedOnce: meta.tutorialCompletedOnce,
@@ -748,15 +990,30 @@ export function parseSaveData(raw: string | null): SaveDataV1 | null {
         ? parsed.souls
         : 0;
 
+    const defeatedBosses = Array.isArray(parsed.defeatedBosses) ? parsed.defeatedBosses : [];
+    const bossOutcomes = { ...base.bossOutcomes, ...(parsed.bossOutcomes ?? {}) };
+    const vaelkorDefeated = Boolean(
+      defeatedBosses.includes('boss_vaelkor') || bossOutcomes.vaelkor
+    );
+    const resolveGuideUnlocked = Boolean(
+      parsed.resolveGuideUnlocked || bossOutcomes.captain || bossOutcomes.warden || bossOutcomes.vaelkor
+    );
+
+    let mainStage = parsed.mainStage ?? base.mainStage;
+    if (vaelkorDefeated && mainStage === 'complete' && !parsed.anchorGrottoCleared) {
+      mainStage = 'return_village_forest';
+    }
+
     return {
       ...base,
       ...parsed,
+      mainStage,
       ashShards: migratedShards,
       character: { ...base.character, ...(parsed.character ?? {}) },
       attributes: { ...base.attributes, ...(parsed.attributes ?? {}) },
       skills: { ...base.skills, ...(parsed.skills ?? {}) },
       upgrades: { ...base.upgrades, ...(parsed.upgrades ?? {}) },
-      bossOutcomes: { ...base.bossOutcomes, ...(parsed.bossOutcomes ?? {}) },
+      bossOutcomes,
       tutorialStep,
       tutorialMenusVisited: {
         ...base.tutorialMenusVisited,
@@ -776,14 +1033,27 @@ export function parseSaveData(raw: string | null): SaveDataV1 | null {
       discoveredRooms: Array.isArray(parsed.discoveredRooms)
         ? parsed.discoveredRooms
         : base.discoveredRooms,
-      defeatedBosses: Array.isArray(parsed.defeatedBosses) ? parsed.defeatedBosses : [],
+      defeatedBosses,
       cryptRunesLit: Array.isArray(parsed.cryptRunesLit) ? parsed.cryptRunesLit : [],
       rescuedVillagers: Array.isArray(parsed.rescuedVillagers) ? parsed.rescuedVillagers : [],
       litBraziers: Array.isArray(parsed.litBraziers) ? parsed.litBraziers : [],
       absorbedAbilities: Array.isArray(parsed.absorbedAbilities) ? parsed.absorbedAbilities : [],
       discoveredShrines: Array.isArray(parsed.discoveredShrines) ? parsed.discoveredShrines : [],
+      collectedGlowcaps: Array.isArray(parsed.collectedGlowcaps) ? parsed.collectedGlowcaps : [],
+      cleansedTotems: Array.isArray(parsed.cleansedTotems) ? parsed.cleansedTotems : [],
+      bestiarySeen: Array.isArray(parsed.bestiarySeen) ? parsed.bestiarySeen : [],
+      bestiaryDefeated: Array.isArray(parsed.bestiaryDefeated) ? parsed.bestiaryDefeated : [],
+      bestiaryKills:
+        parsed.bestiaryKills && typeof parsed.bestiaryKills === 'object'
+          ? { ...parsed.bestiaryKills }
+          : {},
+      villageNorthGateOpen: vaelkorDefeated ? true : Boolean(parsed.villageNorthGateOpen),
+      sanctumPreludeSeen: vaelkorDefeated ? true : Boolean(parsed.sanctumPreludeSeen),
+      miraAntidoteUnlocked: vaelkorDefeated ? true : Boolean(parsed.miraAntidoteUnlocked),
+      resolveGuideUnlocked,
     };
   } catch {
     return null;
   }
 }
+

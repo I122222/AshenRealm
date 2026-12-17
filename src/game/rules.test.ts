@@ -336,3 +336,118 @@ test('resolveTileCollision opens extraOpenCols gates when unlocked', () => {
   assert.equal(floorUnderGate.grounded, true);
   assert.equal(floorUnderGate.y, 22 * 32 - 42);
 });
+
+import {
+  applyPoisonExposure,
+  applyShieldImpact,
+  formatKeyLabel,
+  getBestiaryStage,
+  getEffectiveFlaskHeal,
+  isLowHpMercyThreshold,
+  recordBestiaryResolution,
+  recordBestiarySighting,
+  selectBestGrappleTarget,
+} from './rules';
+
+test('poison exposure scales with poison resistance and reduces flask potency when poisoned', () => {
+  const noResist = applyPoisonExposure(0, false, 60, 0);
+  assert.equal(noResist.buildup, 60);
+  assert.equal(noResist.poisoned, false);
+
+  const triggered = applyPoisonExposure(noResist.buildup, false, 50, 0);
+  assert.equal(triggered.buildup, 100);
+  assert.equal(triggered.poisoned, true);
+  assert.equal(triggered.justTriggered, true);
+
+  const highResist = applyPoisonExposure(0, false, 60, 0.5);
+  assert.equal(highResist.buildup, 30);
+
+  assert.equal(getEffectiveFlaskHeal(100, false), 100);
+  assert.equal(getEffectiveFlaskHeal(100, true), 60);
+});
+
+test('Thorn Sentinel shield crack fires hint once and escalates to stagger', () => {
+  const first = applyShieldImpact(0, 0, true, false);
+  assert.equal(first.shieldCracks, 1);
+  assert.equal(first.showFirstCrackHint, true);
+  assert.equal(first.triggeredStagger, false);
+
+  const second = applyShieldImpact(first.shieldCracks, first.poiseHits, true, true);
+  assert.equal(second.showFirstCrackHint, false);
+  assert.equal(second.triggeredStagger, true);
+  assert.equal(second.shieldCracks, 3);
+});
+
+test('Spirit Grapple target selection, skill scaling, and dynamic keybind labels work cleanly', () => {
+  const target = selectBestGrappleTarget(100, 400, 1, 295, [
+    { id: 'far', x: 500, y: 400, kind: 'anchor', label: 'Far Anchor' },
+    { id: 'behind', x: 40, y: 380, kind: 'anchor', label: 'Behind Anchor' },
+    { id: 'ahead', x: 240, y: 340, kind: 'anchor', label: 'Ahead Anchor' },
+  ]);
+  assert.equal(target?.id, 'ahead');
+
+  const baseStats = computeEffectiveStats(
+    'vanguard',
+    { vitality: 1, strength: 1, endurance: 1 },
+    { ...DEFAULT_SKILLS },
+    'ashen_blade',
+    'guardian_cloak',
+    null
+  );
+  const tetheredStats = computeEffectiveStats(
+    'vanguard',
+    { vitality: 1, strength: 1, endurance: 1 },
+    { ...DEFAULT_SKILLS, spirit_tether: 2, mire_ward: 2 },
+    'briarthorn_sabre',
+    'mossguard_mantle',
+    'glowcap_charm'
+  );
+  assert.equal(tetheredStats.grappleReach, baseStats.grappleReach + 90);
+  assert.ok(tetheredStats.grappleCooldown < baseStats.grappleCooldown);
+  assert.ok(tetheredStats.poisonResist > 0.7);
+  assert.equal(formatKeyLabel('KeyG'), 'G');
+  assert.equal(formatKeyLabel('ShiftLeft'), 'Shift');
+});
+
+test('Bestiary staged reveal progresses sighting -> kill/resolution, and <15% Captain mercy threshold works', () => {
+  const save = createFreshSaveData();
+  assert.equal(getBestiaryStage(save, 'thorn_sentinel'), 'unknown');
+
+  assert.equal(recordBestiarySighting(save, 'thorn_sentinel'), true);
+  assert.equal(recordBestiarySighting(save, 'thorn_sentinel'), false);
+  assert.equal(getBestiaryStage(save, 'thorn_sentinel'), 'seen');
+
+  assert.equal(recordBestiaryResolution(save, 'thorn_sentinel'), true);
+  assert.equal(getBestiaryStage(save, 'thorn_sentinel'), 'complete');
+  assert.equal(save.bestiaryKills.thorn_sentinel, 1);
+
+  assert.equal(isLowHpMercyThreshold(38, 260), true);
+  assert.equal(isLowHpMercyThreshold(40, 260), false);
+  assert.equal(isLowHpMercyThreshold(0, 260), false);
+
+  const purify = applyBossMercyOutcome('saint', 'spared');
+  assert.equal(purify.heartRootChoice, 'purified');
+  assert.ok(purify.resolveDelta > 0);
+  const claim = applyBossMercyOutcome('saint', 'absorbed');
+  assert.equal(claim.heartRootChoice, 'claimed');
+  assert.equal(claim.absorbedAbility, 'saint_roots');
+});
+
+test('legacy save with Vaelkor defeated migrates cleanly without gating village north gate or drill', () => {
+  const legacyVaelkorRaw = JSON.stringify({
+    version: 1,
+    ashShards: 820,
+    mainStage: 'complete',
+    defeatedBosses: ['captain_miniboss', 'warden_miniboss', 'boss_vaelkor'],
+    bossOutcomes: { vaelkor: 'spared' },
+  });
+  const migrated = parseSaveData(legacyVaelkorRaw);
+  assert.ok(migrated);
+  assert.equal(migrated.villageNorthGateOpen, true);
+  assert.equal(migrated.sanctumPreludeSeen, true);
+  assert.equal(migrated.heartRootDrillSeen, false);
+  assert.equal(migrated.mainStage, 'return_village_forest');
+  assert.equal(migrated.settings.keyBindings.grapple, 'KeyG');
+  assert.equal(migrated.settings.keyBindings.antidote, 'KeyC');
+});
+

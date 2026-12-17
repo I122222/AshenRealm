@@ -54,7 +54,9 @@ export default function App() {
       },
       onOpenMenuTab: (tab) => {
         setMenuTab(tab);
-        engine.recordMenuVisited(tab);
+        if (tab === 'inventory' || tab === 'map') {
+          engine.recordMenuVisited(tab);
+        }
         engine.setScreen('menu');
       },
       onOpenVendor: (vendor) => {
@@ -196,6 +198,7 @@ export default function App() {
           onMercyChoice={(outcome) => engineRef.current?.resolveBossMercyChoice(outcome)}
           onSpareNearby={() => engineRef.current?.spareNearbyWeakenedEnemy()}
           onUseTonic={() => engineRef.current?.useAshTonic()}
+          onUseAntidote={() => engineRef.current?.useAntidote()}
         />
       )}
 
@@ -275,6 +278,7 @@ export default function App() {
       {(screen === 'victory' || screen === 'gameover') && runSummary && (
         <OutcomeModal
           summary={runSummary}
+          onContinueToForest={() => engineRef.current?.continueFromVaelkorVictory()}
           onPrimary={() => {
             if (runSummary.outcome === 'victory') {
               engineRef.current?.startNewGame(currentSave?.character ?? DEFAULT_CHARACTER);

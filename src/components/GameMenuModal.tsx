@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Anchor,
   Backpack,
   BookOpen,
   Bug,
@@ -8,11 +9,14 @@ import {
   Play,
   RotateCcw,
   Settings,
+  Skull,
   Sparkles,
   X,
 } from 'lucide-react';
 import {
+  ABILITY_CATALOG,
   ABSORBED_ABILITY_INFO,
+  BESTIARY_CATALOG,
   DEFAULT_KEY_BINDINGS,
   DIFFICULTY_MODIFIERS,
   ITEM_CATALOG,
@@ -23,7 +27,10 @@ import {
   CRYPT_GATE_COL,
   CRYPT_PUZZLE_GATE_COL,
   ROOM_ZONES,
+  SAINT_ARENA_GATE_COL,
+  SANCTUM_EAST_GATE_COL,
   SANCTUM_GATE_COL,
+  SECRET_BARK_WALL_COL,
   SHORTCUT_GATE_COL,
   SHRINE_LOCATIONS,
   VILLAGE_OFFSET_X,
@@ -33,6 +40,7 @@ import {
 import {
   canUnlockSkill,
   computeEffectiveStats,
+  formatKeyLabel,
   getMainObjective,
   getResolveTitle,
 } from '../game/rules';
@@ -46,7 +54,14 @@ import type {
   SkillNodeId,
 } from '../game/types';
 
-export type MenuTab = 'inventory' | 'skills' | 'map' | 'quests' | 'settings';
+export type MenuTab =
+  | 'inventory'
+  | 'skills'
+  | 'abilities'
+  | 'bestiary'
+  | 'map'
+  | 'quests'
+  | 'settings';
 
 export type DebugTeleportZone =
   | 'awakening'
@@ -57,7 +72,15 @@ export type DebugTeleportZone =
   | 'captain'
   | 'crypt'
   | 'warden'
-  | 'boss';
+  | 'boss'
+  | 'threshold'
+  | 'forest_trail'
+  | 'moonpool'
+  | 'mire'
+  | 'thicket'
+  | 'saint'
+  | 'anchor_grotto'
+  | 'canopy';
 
 interface GameMenuModalProps {
   mode: 'paused' | 'menu' | 'title_settings';
@@ -91,6 +114,8 @@ const ACTION_LABELS: { key: ActionKey; label: string }[] = [
   { key: 'heavyAttack', label: 'Heavy Attack' },
   { key: 'parry', label: 'Parry / Hold Guard' },
   { key: 'ranged', label: 'Spirit Bolt' },
+  { key: 'grapple', label: 'Spirit Grapple' },
+  { key: 'antidote', label: 'Antidote / Spare' },
   { key: 'ultimate', label: 'Ultimate' },
   { key: 'heal', label: 'Heal Flask' },
   { key: 'interact', label: 'Interact' },
@@ -118,6 +143,7 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
   onToggleDebugInvincible,
 }) => {
   const [rebindingKey, setRebindingKey] = useState<ActionKey | null>(null);
+  const [bestiaryFilter, setBestiaryFilter] = useState<'all' | 'Opening Chapter' | 'Whispering Forest'>('all');
   const stats = computeEffectiveStats(
     save.character.origin,
     save.attributes,
@@ -158,7 +184,7 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
               <div className="text-stone-400">Ash Shards</div>
               <div className="font-semibold text-amber-300">{save.ashShards}</div>
             </div>
-            <div>
+            <div title={`${resolveInfo.label} (${save.resolve}/100) — Affects dialogue, rewards & endings`}>
               <div className="text-stone-400">Resolve</div>
               <div className="font-semibold text-sky-300">{save.resolve}</div>
             </div>
@@ -184,10 +210,31 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => onChangeTab('abilities')}
+                className="rounded border border-stone-700 bg-[#171a24] py-2.5 text-xs font-medium text-stone-200 hover:border-teal-500/70 cursor-pointer"
+              >
+                Abilities
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeTab('bestiary')}
+                className="rounded border border-stone-700 bg-[#171a24] py-2.5 text-xs font-medium text-stone-200 hover:border-amber-600/60 cursor-pointer"
+              >
+                Bestiary
+              </button>
+              <button
+                type="button"
                 onClick={() => onChangeTab('map')}
                 className="rounded border border-stone-700 bg-[#171a24] py-2.5 text-xs font-medium text-stone-200 hover:border-amber-600/60 cursor-pointer"
               >
                 World Map
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeTab('quests')}
+                className="rounded border border-stone-700 bg-[#171a24] py-2.5 text-xs font-medium text-stone-200 hover:border-sky-500/70 cursor-pointer"
+              >
+                Quests &amp; Resolve
               </button>
               <button
                 type="button"
@@ -196,15 +243,16 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
               >
                 Settings &amp; Debug
               </button>
-              <button
-                type="button"
-                onClick={onEnterPhotoMode}
-                className="flex items-center justify-center gap-1.5 rounded border border-stone-700 bg-[#171a24] py-2.5 text-xs font-medium text-stone-200 hover:border-stone-500 cursor-pointer"
-              >
-                <Camera className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-                <span>Photo Mode</span>
-              </button>
             </div>
+
+            <button
+              type="button"
+              onClick={onEnterPhotoMode}
+              className="flex items-center justify-center gap-1.5 rounded border border-stone-700 bg-[#171a24] py-2 text-xs font-medium text-stone-200 hover:border-stone-500 cursor-pointer"
+            >
+              <Camera className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+              <span>Photo Mode</span>
+            </button>
 
             <div className="grid grid-cols-2 gap-2 pt-1">
               <button
@@ -254,6 +302,8 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
       : [
           { id: 'inventory', label: 'Inventory', icon: <Backpack className="h-3.5 w-3.5" /> },
           { id: 'skills', label: 'Skill Tree', icon: <Sparkles className="h-3.5 w-3.5" /> },
+          { id: 'abilities', label: 'Abilities', icon: <Anchor className="h-3.5 w-3.5" /> },
+          { id: 'bestiary', label: 'Bestiary', icon: <Skull className="h-3.5 w-3.5" /> },
           { id: 'map', label: 'World Map', icon: <MapIcon className="h-3.5 w-3.5" /> },
           { id: 'quests', label: 'Quests & Lore', icon: <BookOpen className="h-3.5 w-3.5" /> },
           { id: 'settings', label: 'Settings', icon: <Settings className="h-3.5 w-3.5" /> },
@@ -265,6 +315,19 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
   const unlockedLore = save.unlockedItemIds
     .map((id) => ITEM_CATALOG[id])
     .filter((it) => it && it.category === 'lore');
+  const totalLoreCount = Object.values(ITEM_CATALOG).filter((it) => it.category === 'lore').length;
+  const visibleAbilities = ABILITY_CATALOG.filter((ab) => {
+    if (ab.unlockRequirement === 'grapple') return save.hasSpiritGrapple;
+    if (ab.unlockRequirement === 'antidote') {
+      return (
+        save.miraAntidoteUnlocked ||
+        save.antidoteCharges > 0 ||
+        save.villageNorthGateOpen ||
+        save.bestiarySeen.includes('sporecaster')
+      );
+    }
+    return true;
+  });
 
   return (
     <div
@@ -280,7 +343,7 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
             {tabs.map((t) => {
               const needsVisit =
                 save.tutorialStep === 'open_menus' &&
-                t.id !== 'settings' &&
+                (t.id === 'inventory' || t.id === 'skills' || t.id === 'map' || t.id === 'quests') &&
                 !save.tutorialMenusVisited[t.id];
               return (
                 <button
@@ -356,7 +419,19 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                         {stats.maxFlasks} ({stats.flaskHealAmount} HP)
                       </span>
                     </div>
-                    <div className="flex justify-between border-t border-stone-800 pt-2 text-stone-200">
+                    {stats.poisonResist > 0 && (
+                      <div
+                        className="flex justify-between text-emerald-300"
+                        title="Slows Blighted Mire Poison buildup & reduces spore damage"
+                      >
+                        <span>Poison Resistance</span>
+                        <span>{Math.round(stats.poisonResist * 100)}%</span>
+                      </div>
+                    )}
+                    <div
+                      className="flex justify-between border-t border-stone-800 pt-2 text-stone-200"
+                      title="Resolve shifts toward Mercy when sparing bosses/foes, or Ash when absorbing them."
+                    >
                       <span>Resolve</span>
                       <span
                         className={
@@ -405,6 +480,7 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                     return (
                       <div
                         key={item.id}
+                        title={`${item.name} — ${item.description}`}
                         className={`rounded border p-3.5 flex flex-col justify-between gap-3 ${
                           equipped
                             ? 'border-amber-500/80 bg-amber-950/20'
@@ -474,6 +550,7 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                   return (
                     <div
                       key={node.id}
+                      title={`${node.name}: ${node.effectPerRank} (Max Rank ${node.maxRank})`}
                       className="rounded border border-stone-800 bg-[#0d0f15] p-4 flex flex-col justify-between gap-3"
                     >
                       <div>
@@ -513,12 +590,177 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
             </div>
           )}
 
+          {activeTab === 'abilities' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-lg font-bold text-stone-100">
+                    Unlocked Abilities &amp; Keybinds
+                  </h3>
+                  <p className="text-xs text-stone-400">
+                    All keybinds reflect your live Key Bindings settings.
+                  </p>
+                </div>
+                {!save.hasSpiritGrapple && (
+                  <span className="text-xs text-stone-400">
+                    Defeat or resolve The Rootbound Saint to unlock Spirit Grapple.
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                {visibleAbilities.map((ab) => {
+                  const keyLabel = ab.actionKey
+                    ? formatKeyLabel(save.settings.keyBindings[ab.actionKey])
+                    : ab.staticBindLabel ?? 'Auto';
+                  return (
+                    <div
+                      key={ab.id}
+                      data-testid={`ability-card-${ab.id}`}
+                      className="rounded border border-stone-800 bg-[#0d0f15] p-4 flex flex-col justify-between gap-2.5"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="font-display text-sm font-bold text-stone-100">
+                            {ab.name}
+                          </h4>
+                          <span className="rounded border border-amber-600/60 bg-amber-950/50 px-2 py-0.5 font-mono-nums text-[11px] font-semibold text-amber-200">
+                            [{keyLabel}]
+                          </span>
+                        </div>
+                        <div className="mt-1 text-[11px] font-mono-nums text-teal-300">
+                          {ab.costLabel}
+                        </div>
+                        <p className="mt-2 text-xs leading-relaxed text-stone-300">{ab.summary}</p>
+                      </div>
+                      <div className="border-t border-stone-800/80 pt-2 text-[11px] text-stone-400">
+                        {ab.scalingNote}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'bestiary' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-lg font-bold text-stone-100">
+                    Guardian&apos;s Bestiary
+                  </h3>
+                  <p className="text-xs text-stone-400">
+                    Entries unlock automatically upon sighting foes and reveal tactics once defeated or resolved.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-1.5 text-xs">
+                  {(['all', 'Opening Chapter', 'Whispering Forest'] as const).map((region) => (
+                    <button
+                      key={region}
+                      type="button"
+                      onClick={() => setBestiaryFilter(region)}
+                      className={`rounded border px-3 py-1.5 cursor-pointer ${
+                        bestiaryFilter === region
+                          ? 'border-amber-500 bg-amber-700 text-stone-50 font-semibold'
+                          : 'border-stone-700 bg-[#0d0f15] text-stone-300 hover:border-stone-500'
+                      }`}
+                    >
+                      {region === 'all' ? 'All Regions' : region}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                {BESTIARY_CATALOG.filter(
+                  (entry) => bestiaryFilter === 'all' || entry.region === bestiaryFilter
+                ).map((entry) => {
+                  const defeated = save.bestiaryDefeated.includes(entry.id);
+                  const seen = defeated || save.bestiarySeen.includes(entry.id);
+                  const count = save.bestiaryKills[entry.id] ?? 0;
+
+                  if (!seen) {
+                    return (
+                      <div
+                        key={entry.id}
+                        data-testid={`bestiary-card-${entry.id}`}
+                        className="rounded border border-stone-900 bg-[#0a0b10] p-4 flex flex-col justify-between gap-2 opacity-75"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-display text-sm font-bold text-stone-500">
+                            ???
+                          </span>
+                          <span className="text-[11px] text-stone-600">{entry.region}</span>
+                        </div>
+                        <p className="text-xs text-stone-600">
+                          Encounter this foe in {entry.region} to reveal its name.
+                        </p>
+                      </div>
+                    );
+                  }
+
+                  if (!defeated) {
+                    return (
+                      <div
+                        key={entry.id}
+                        data-testid={`bestiary-card-${entry.id}`}
+                        className="rounded border border-stone-800 bg-[#0d0f15] p-4 space-y-2"
+                      >
+                        <div className="flex items-center justify-between">
+                          <h4 className="font-display text-sm font-bold text-stone-200">
+                            {entry.name}
+                          </h4>
+                          <span className="text-[11px] text-amber-400">
+                            {entry.region} · {entry.tier}
+                          </span>
+                        </div>
+                        <p className="text-xs text-stone-400 italic">
+                          Sighted — defeat or resolve this foe once to uncover weaknesses, counterplay, and lore.
+                        </p>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={entry.id}
+                      data-testid={`bestiary-card-${entry.id}`}
+                      className="rounded border border-stone-700/80 bg-[#0d0f15] p-4 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="font-display text-sm font-bold text-amber-200">
+                          {entry.name}
+                        </h4>
+                        <span className="font-mono-nums text-[11px] text-stone-400">
+                          {entry.tier} · {entry.hpEstimate} · Resolved {count}×
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-teal-300">
+                        <span className="font-semibold text-stone-300">Weaknesses: </span>
+                        {entry.weaknesses}
+                      </div>
+                      <p className="text-xs text-stone-300">
+                        <span className="font-semibold text-stone-200">Counterplay: </span>
+                        {entry.counterplay}
+                      </p>
+                      <p className="border-t border-stone-800/80 pt-2 text-[11px] leading-relaxed text-stone-400">
+                        {entry.lore}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {activeTab === 'map' && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="font-display text-lg font-bold text-stone-100">
-                    Ashen Realm: Opening Chapter Map
+                    Ashen Realm: World Map
                   </h3>
                   <p className="text-xs text-stone-400">
                     {save.discoveredRooms.length} / {ROOM_ZONES.length} Sub-zones Discovered
@@ -571,6 +813,15 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                   {!save.sanctumGateOpen && (
                     <rect x={SANCTUM_GATE_COL} y="17" width="3" height="7" fill="#dc2626" />
                   )}
+                  {!save.villageNorthGateOpen && (
+                    <rect x={SANCTUM_EAST_GATE_COL} y="17" width="3" height="7" fill="#f59e0b" />
+                  )}
+                  {!save.secretBarkBroken && (
+                    <rect x={SECRET_BARK_WALL_COL} y="16" width="2.6" height="6" fill="#92400e" />
+                  )}
+                  {!save.hasSpiritGrapple && (
+                    <rect x={SAINT_ARENA_GATE_COL} y="15" width="3" height="8" fill="#10b981" />
+                  )}
 
                   {/* Shrine markers */}
                   {SHRINE_LOCATIONS.map((sh) => (
@@ -578,9 +829,11 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                       key={sh.id}
                       cx={Math.round(sh.x / 32)}
                       cy={Math.round(sh.y / 32)}
-                      r="3.4"
+                      r="3.8"
                       fill={save.discoveredShrines.includes(sh.id) ? '#fbbf24' : '#78716c'}
-                    />
+                    >
+                      <title>{sh.name}</title>
+                    </circle>
                   ))}
                   {/* Dropped Remnant */}
                   {save.droppedShards && (
@@ -601,8 +854,11 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                   {!save.defeatedBosses.includes('boss_vaelkor') && (
                     <circle cx="602" cy="22" r="4.2" fill="#ef4444" />
                   )}
+                  {!save.defeatedBosses.includes('boss_root_saint') && (
+                    <circle cx="901" cy="21" r="4.2" fill="#10b981" />
+                  )}
                   {/* Player marker */}
-                  {hud && <circle cx={hud.playerX} cy={hud.playerY} r="4.6" fill="#38bdf8" />}
+                  {hud && <circle cx={hud.playerX} cy={hud.playerY} r="4.8" fill="#38bdf8" />}
                 </svg>
 
                 {/* Zone Discovery Chips */}
@@ -613,6 +869,7 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                     return (
                       <div
                         key={r.id}
+                        title={known ? `${r.name} (Tiles ${r.x1}..${r.x2})` : 'Unexplored sub-zone'}
                         className={`truncate rounded border px-2 py-1 ${
                           isHere
                             ? 'border-sky-500/80 bg-sky-950/40 text-sky-200 font-semibold'
@@ -644,10 +901,42 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                   <p className="text-xs text-stone-200">{getMainObjective(save)}</p>
                 </div>
 
-                <h3 className="pt-2 text-xs font-semibold uppercase tracking-wider text-stone-400">
-                  Optional Exploration &amp; Village Aid
+                {/* Resolve Guide Card (Unlocked on Ashbound Captain resolution / mercy practice) */}
+                <div
+                  data-testid="resolve-guide-card"
+                  className="rounded border border-sky-800/60 bg-sky-950/20 p-4 space-y-2"
+                >
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-semibold uppercase tracking-wider text-sky-300">
+                      Resolve &amp; Judgment Guide
+                    </h4>
+                    <span className="font-mono-nums text-xs font-semibold text-sky-200">
+                      {resolveInfo.label} ({save.resolve}/100)
+                    </span>
+                  </div>
+                  {save.resolveGuideUnlocked || save.bossOutcomes.captain !== undefined ? (
+                    <div className="space-y-1.5 text-[11px] leading-relaxed text-stone-300">
+                      <p>
+                        <strong className="text-sky-300">Spare (+Resolve):</strong> Preserves fallen guardians, earns NPC trust, protective relics, and radiant outcomes.
+                      </p>
+                      <p>
+                        <strong className="text-amber-300">Defeat (0 Resolve):</strong> Ends the fight cleanly by steel without claiming their ember.
+                      </p>
+                      <p>
+                        <strong className="text-red-300">Absorb (-Resolve):</strong> Consumes their essence for raw combat power, darkening dialogue and fates.
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-stone-400">
+                      Full details unlock when you judge a fallen guardian at the brink of defeat.
+                    </p>
+                  )}
+                </div>
+
+                <h3 className="pt-1 text-xs font-semibold uppercase tracking-wider text-stone-400">
+                  Optional Exploration &amp; Forest Aid
                 </h3>
-                <div className="rounded border border-stone-800 bg-[#0d0f15] p-4 space-y-2.5 text-xs">
+                <div className="rounded border border-stone-800 bg-[#0d0f15] p-4 space-y-2 text-xs">
                   <div className="flex justify-between">
                     <span className="text-stone-300">Missing Villagers Rescued (Outskirts)</span>
                     <span className="font-mono-nums text-amber-300">
@@ -673,9 +962,25 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                     </span>
                   </div>
                   <div className="flex justify-between border-t border-stone-800 pt-2">
-                    <span className="text-stone-300">Resolve Alignment</span>
-                    <span className="font-mono-nums text-sky-300">
-                      {resolveInfo.label} ({save.resolve})
+                    <span className="text-stone-300">Wren&apos;s Blighted Glowcaps</span>
+                    <span className="font-mono-nums text-teal-300">
+                      {save.wrenQuestStage === 'complete'
+                        ? 'Complete'
+                        : `${save.collectedGlowcaps.length} / 3`}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-stone-300">Veyra&apos;s Silent Forest Totems</span>
+                    <span className="font-mono-nums text-emerald-300">
+                      {save.veyraQuestStage === 'complete'
+                        ? 'Complete'
+                        : `${save.cleansedTotems.length} / 3`}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-stone-300">Heart-Root Fate</span>
+                    <span className="font-mono-nums text-amber-300 capitalize">
+                      {save.heartRootChoice === 'none' ? 'Unresolved' : save.heartRootChoice}
                     </span>
                   </div>
                 </div>
@@ -683,12 +988,11 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
 
               <div className="space-y-3">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-400">
-                  Recovered Lore Scrolls ({unlockedLore.length}/6)
+                  Recovered Lore Scrolls ({unlockedLore.length}/{totalLoreCount})
                 </h3>
                 {unlockedLore.length === 0 ? (
                   <p className="text-xs text-stone-500">
-                    No lore scrolls recovered yet. Explore rooftops, tunnels, and crypts to uncover
-                    the history of the Ashen Decay.
+                    No lore scrolls recovered yet. Explore rooftops, tunnels, crypts, and forest glades to uncover the history of the Ashen Decay.
                   </p>
                 ) : (
                   unlockedLore.map((scroll) => (
@@ -872,7 +1176,7 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                         >
                           <span className="text-stone-300">{item.label}</span>
                           <span className="font-mono-nums text-amber-300">
-                            {listening ? 'Press key...' : code.replace('Key', '')}
+                            {listening ? 'Press key...' : formatKeyLabel(code)}
                           </span>
                         </button>
                       );
@@ -973,6 +1277,62 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                     </button>
                     <button
                       type="button"
+                      onClick={() => onDebugTeleport('threshold')}
+                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-teal-200 hover:border-teal-500 cursor-pointer"
+                    >
+                      TP: Sanctum Threshold
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDebugTeleport('forest_trail')}
+                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-emerald-300 hover:border-emerald-500 cursor-pointer"
+                    >
+                      TP: Forest Trail
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDebugTeleport('moonpool')}
+                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-emerald-300 hover:border-emerald-500 cursor-pointer"
+                    >
+                      TP: Moonpool Hollow
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDebugTeleport('mire')}
+                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-emerald-300 hover:border-emerald-500 cursor-pointer"
+                    >
+                      TP: Blighted Mire
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDebugTeleport('thicket')}
+                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-emerald-300 hover:border-emerald-500 cursor-pointer"
+                    >
+                      TP: Sunless Thicket
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDebugTeleport('saint')}
+                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-emerald-200 hover:border-emerald-400 cursor-pointer"
+                    >
+                      TP: Rootbound Saint
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDebugTeleport('anchor_grotto')}
+                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-teal-300 hover:border-teal-400 cursor-pointer"
+                    >
+                      TP: Anchor Grotto
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDebugTeleport('canopy')}
+                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-teal-300 hover:border-teal-400 cursor-pointer"
+                    >
+                      TP: Canopy Ascent
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => onDebugSpawnEnemy('hollow')}
                       className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-stone-200 hover:border-amber-500 cursor-pointer"
                     >
@@ -991,6 +1351,27 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                       className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-stone-200 hover:border-amber-500 cursor-pointer"
                     >
                       Spawn Sentinel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDebugSpawnEnemy('thorn_sentinel')}
+                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-emerald-300 hover:border-emerald-500 cursor-pointer"
+                    >
+                      Spawn Thorn Sentinel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDebugSpawnEnemy('sporecaster')}
+                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-emerald-300 hover:border-emerald-500 cursor-pointer"
+                    >
+                      Spawn Sporecaster
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDebugSpawnEnemy('vine_wraith')}
+                      className="rounded border border-stone-700 bg-[#0d0f15] px-3 py-1.5 text-xs text-emerald-300 hover:border-emerald-500 cursor-pointer"
+                    >
+                      Spawn Vine Wraith
                     </button>
                   </div>
                 </div>

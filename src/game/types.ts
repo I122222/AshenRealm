@@ -30,7 +30,11 @@ export type SkillNodeId =
   | 'ember_flask'
   | 'iron_parry'
   | 'cinder_brand'
-  | 'celestial_wrath';
+  | 'celestial_wrath'
+  | 'mire_ward'
+  | 'spirit_tether'
+  | 'thistle_riposte'
+  | 'verdant_focus';
 
 export type SkillRanks = Record<SkillNodeId, number>;
 
@@ -57,7 +61,9 @@ export type ActionKey =
   | 'ranged'
   | 'ultimate'
   | 'heal'
-  | 'interact';
+  | 'interact'
+  | 'grapple'
+  | 'antidote';
 
 export type KeyBindings = Record<ActionKey, string>;
 
@@ -85,6 +91,9 @@ export interface InventoryItem {
   defenseBonus?: number;
   maxHpBonus?: number;
   staminaRegenBonus?: number;
+  critBonus?: number;
+  poisonResist?: number;
+  ultimateBonus?: number;
   burnChance?: number;
 }
 
@@ -117,7 +126,13 @@ export type EnemyType =
   | 'boss'
   | 'dummy'
   | 'construct'
-  | 'target';
+  | 'target'
+  | 'forest_stalker'
+  | 'thorn_sentinel'
+  | 'sporecaster'
+  | 'vine_wraith'
+  | 'root_horror'
+  | 'root_saint';
 
 export type MainChapterStage =
   | 'meet_elder'
@@ -127,11 +142,38 @@ export type MainChapterStage =
   | 'return_elder'
   | 'village_choice'
   | 'enter_sanctum'
+  | 'return_village_forest'
+  | 'enter_forest'
+  | 'confront_saint'
+  | 'anchor_grotto'
   | 'complete';
 
 export type BossOutcome = 'spared' | 'defeated' | 'absorbed';
 export type VillageReturnChoice = 'none' | 'evacuate' | 'relic';
-export type AbsorbedAbilityId = 'captain_cleave' | 'warden_bulwark' | 'vaelkor_nova';
+export type HeartRootChoice = 'none' | 'purified' | 'severed' | 'claimed';
+export type AbsorbedAbilityId = 'captain_cleave' | 'warden_bulwark' | 'vaelkor_nova' | 'saint_roots';
+
+export interface BestiaryEntryDef {
+  id: EnemyType;
+  name: string;
+  region: 'Opening Chapter' | 'Whispering Forest';
+  tier: 'Common' | 'Skirmisher' | 'Elite' | 'Boss';
+  hpEstimate: string;
+  weaknesses: string;
+  counterplay: string;
+  lore: string;
+}
+
+export interface AbilityRefDef {
+  id: string;
+  name: string;
+  actionKey?: ActionKey;
+  staticBindLabel?: string;
+  costLabel: string;
+  summary: string;
+  scalingNote: string;
+  unlockRequirement?: 'always' | 'grapple' | 'antidote';
+}
 
 export interface DroppedShardsState {
   amount: number;
@@ -216,6 +258,11 @@ export interface ComputedStats {
   flaskHealAmount: number;
   burnDuration: number;
   ultimateMultiplier: number;
+  poisonResist: number;
+  grappleReach: number;
+  grappleCooldown: number;
+  riposteBonus: number;
+  rangedBonusMult: number;
 }
 
 export interface SaveDataV1 {
@@ -241,11 +288,13 @@ export interface SaveDataV1 {
   chapelTrialCleared: boolean;
   upgrades: UpgradeLevels;
   tonicCharges: number;
+  antidoteCharges: number;
   absorbedAbilities: AbsorbedAbilityId[];
   bossOutcomes: {
     captain?: BossOutcome;
     warden?: BossOutcome;
     vaelkor?: BossOutcome;
+    saint?: BossOutcome;
   };
   sparedEnemyCount: number;
   discoveredShrines: string[];
@@ -257,6 +306,27 @@ export interface SaveDataV1 {
   defeatedBosses: string[];
   shortcutOpen: boolean;
   awakeningGateOpen: boolean;
+  villageNorthGateOpen: boolean;
+  forestShortcutOpen: boolean;
+  hasSpiritGrapple: boolean;
+  heartRootChoice: HeartRootChoice;
+  sanctumPreludeSeen: boolean;
+  heartRootDrillSeen: boolean;
+  guardBreakHintSeen: boolean;
+  resolveGuideUnlocked: boolean;
+  anchorGrottoCleared: boolean;
+  secretBarkBroken: boolean;
+  elderOrenForestSceneSeen: boolean;
+  elderOrenCaptainReactionSeen: boolean;
+  miraAntidoteUnlocked: boolean;
+  miraForestWarned: boolean;
+  wrenQuestStage: 'none' | 'active' | 'complete';
+  collectedGlowcaps: string[];
+  veyraQuestStage: 'none' | 'active' | 'complete';
+  cleansedTotems: string[];
+  bestiarySeen: string[];
+  bestiaryDefeated: string[];
+  bestiaryKills: Record<string, number>;
   spokenToOren: boolean;
   spokenToOrenTutorial: boolean;
   tutorialCompletedOnce: boolean;
@@ -302,7 +372,9 @@ export interface QteHudInfo {
 
 export interface SpiritRealmHudInfo {
   active: boolean;
+  context: 'vaelkor_p3' | 'chapel_trial' | 'sanctum_prelude' | 'heart_root_drill';
   title: string;
+  subtitle?: string;
   soulHp: number;
   soulMaxHp: number;
   timeRemaining: number;
@@ -313,9 +385,19 @@ export interface MercyChoiceHudInfo {
   enemyId: string;
   name: string;
   title: string;
+  spareLabel?: string;
+  defeatLabel?: string;
+  absorbLabel?: string;
   spareSummary: string;
   defeatSummary: string;
   absorbSummary: string;
+  isPractice?: boolean;
+}
+
+export interface OutcomeSceneBanner {
+  title: string;
+  line: string;
+  tone: 'mercy' | 'defeat' | 'absorb' | 'grapple';
 }
 
 export interface DialoguePayload {
@@ -354,10 +436,21 @@ export interface HudSnapshot {
   flasks: number;
   maxFlasks: number;
   tonicCharges: number;
+  antidoteCharges: number;
+  poisonBuildup: number; // 0..100
+  isPoisoned: boolean;
   ashShards: number;
   droppedShards: DroppedShardsState | null;
   level: number;
   resolve: number;
+  resolveExpandedTimer: number; // > 0 expands Resolve badge for 3s on change
+  lastResolveDelta: number;
+  resolveGuideUnlocked: boolean;
+  hasSpiritGrapple: boolean;
+  grappleCooldown: number;
+  grappleMaxCooldown: number;
+  grappleTargetLabel: string | null;
+  keyBindings: KeyBindings;
   mainObjective: string;
   zoneName: string;
   roomId: string;
@@ -375,6 +468,7 @@ export interface HudSnapshot {
   tutorialCompletedOnce: boolean;
   tutorialMenusVisited: TutorialMenusVisited;
   cinematicCaption: string | null;
+  outcomeScene: OutcomeSceneBanner | null;
   boss: BossHudInfo | null;
   bossBanner: { name: string; subtitle: string } | null;
   toastMessage: string | null;
@@ -393,15 +487,19 @@ export interface HudSnapshot {
   hasVillageSeal: boolean;
   cryptPuzzleSolved: boolean;
   sanctumGateOpen: boolean;
+  villageNorthGateOpen: boolean;
+  forestShortcutOpen: boolean;
   wardenDefeated: boolean;
   bossDefeated: boolean;
+  saintDefeated: boolean;
+  heartRootChoice: HeartRootChoice;
 }
 
 export interface TileMapData {
   width: number;
   height: number;
   tileSize: number;
-  tiles: number[]; // 0=empty, 1=stone solid, 2=one-way timber, 3=ash brick wall, 4=ember hazard
+  tiles: number[]; // 0=empty, 1=stone solid, 2=one-way timber, 3=ash brick wall, 4=ember hazard, 5=forest mossy solid, 6=poison mire, 7=shallow water, 8=thorn hazard
 }
 
 export interface RoomZone {

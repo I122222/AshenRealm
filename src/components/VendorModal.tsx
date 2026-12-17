@@ -1,7 +1,7 @@
 import React from 'react';
-import { Flame, Hammer, HeartPulse, Lock, Shield, Sparkles, Sword, X } from 'lucide-react';
+import { FlaskConical, Flame, Hammer, HeartPulse, Lock, Shield, Sparkles, Sword, X } from 'lucide-react';
 import { VENDOR_COSTS } from '../game/constants';
-import { getVendorUpgradeCost } from '../game/rules';
+import { formatKeyLabel, getVendorUpgradeCost } from '../game/rules';
 import type { SaveDataV1 } from '../game/types';
 
 interface VendorModalProps {
@@ -14,6 +14,7 @@ interface VendorModalProps {
       | 'flaskPotency'
       | 'flaskCapacity'
       | 'tonicBrew'
+      | 'antidoteDraught'
       | 'buySunforged'
       | 'buyForgeguard'
   ) => void;
@@ -77,6 +78,8 @@ export const VendorModal: React.FC<VendorModalProps> = ({
                   ? save.hasVillageSeal
                     ? '“The Village Seal turns the old bellows hot again. Masterwork steel is open to you.”'
                     : '“Bring Ash Shards and I will temper your steel. Recover the Village Seal for masterwork arms.”'
+                  : save.miraForestWarned || save.villageNorthGateOpen
+                  ? '“The northern pines breathe rot now. Never step into the Blighted Mire without Antidote Draughts.”'
                   : lowResolve
                   ? '“The ash clings cold around your aura… take these draughts, guardian, and tread carefully.”'
                   : save.hasVillageSeal
@@ -266,7 +269,7 @@ export const VendorModal: React.FC<VendorModalProps> = ({
           </div>
         ) : (
           <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {/* Flask Potency */}
               <div className="rounded border border-stone-800 bg-[#0d0f15] p-4 flex flex-col justify-between gap-3">
                 <div>
@@ -382,6 +385,40 @@ export const VendorModal: React.FC<VendorModalProps> = ({
                   {save.tonicCharges >= 3
                     ? 'Belt Full (3/3)'
                     : `Brew (${VENDOR_COSTS.tonicBrew} Shards)`}
+                </button>
+              </div>
+
+              {/* Antidote Draught */}
+              <div className="rounded border border-stone-800 bg-[#0d0f15] p-4 flex flex-col justify-between gap-3">
+                <div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="flex items-center gap-1.5 font-semibold text-stone-100">
+                      <FlaskConical className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+                      Antidote Draught [{formatKeyLabel(save.settings.keyBindings.antidote)}]
+                    </span>
+                    <span className="font-mono-nums text-emerald-300">{save.antidoteCharges}/4</span>
+                  </div>
+                  <p className="mt-1.5 text-xs text-stone-400">
+                    Purges Poison &amp; resets Mire spore buildup immediately.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={
+                    save.antidoteCharges >= 4 || save.ashShards < VENDOR_COSTS.antidoteDraught
+                  }
+                  onClick={() => onPurchase('antidoteDraught')}
+                  className={`w-full rounded border py-2 text-xs font-semibold ${
+                    save.antidoteCharges >= 4
+                      ? 'border-emerald-700/50 bg-emerald-950/30 text-emerald-300 cursor-default'
+                      : save.ashShards >= VENDOR_COSTS.antidoteDraught
+                      ? 'border-emerald-600 bg-emerald-700 text-stone-50 hover:bg-emerald-600 cursor-pointer'
+                      : 'border-stone-800 bg-stone-900 text-stone-500 cursor-not-allowed'
+                  }`}
+                >
+                  {save.antidoteCharges >= 4
+                    ? 'Satchel Full (4/4)'
+                    : `Distill Antidote (${VENDOR_COSTS.antidoteDraught} Shards)`}
                 </button>
               </div>
             </div>

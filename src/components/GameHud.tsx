@@ -1,7 +1,9 @@
 import React from 'react';
 import {
+  Anchor,
   Backpack,
   Camera,
+  FlaskConical,
   Heart,
   Map as MapIcon,
   Pause,
@@ -15,11 +17,14 @@ import {
   CRYPT_GATE_COL,
   CRYPT_PUZZLE_GATE_COL,
   ROOM_ZONES,
+  SAINT_ARENA_GATE_COL,
+  SANCTUM_EAST_GATE_COL,
   SANCTUM_GATE_COL,
   SHORTCUT_GATE_COL,
   WORLD_HEIGHT_TILES,
   WORLD_WIDTH_TILES,
 } from '../game/levelData';
+import { formatKeyLabel, getResolveTitle } from '../game/rules';
 import type { ActionKey, BossOutcome, HudSnapshot } from '../game/types';
 
 interface GameHudProps {
@@ -29,7 +34,7 @@ interface GameHudProps {
   onExitPhotoMode: () => void;
   onToggleMute: () => void;
   onOpenPause: () => void;
-  onOpenMenu: (tab: 'inventory' | 'skills' | 'map') => void;
+  onOpenMenu: (tab: 'inventory' | 'skills' | 'map' | 'abilities' | 'bestiary') => void;
   onVirtualAction: (action: ActionKey, down: boolean) => void;
   onQteAction: (
     kindAction: 'hit' | 'left' | 'right' | 'dash' | 'choice',
@@ -38,6 +43,7 @@ interface GameHudProps {
   onMercyChoice: (outcome: BossOutcome) => void;
   onSpareNearby: () => void;
   onUseTonic: () => void;
+  onUseAntidote: () => void;
 }
 
 export const GameHud: React.FC<GameHudProps> = ({
@@ -53,6 +59,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onMercyChoice,
   onSpareNearby,
   onUseTonic,
+  onUseAntidote,
 }) => {
   if (photoMode) {
     return (
@@ -73,13 +80,25 @@ export const GameHud: React.FC<GameHudProps> = ({
   const ghostPct = Math.max(hpPct, Math.min(100, (hud.ghostHp / Math.max(1, hud.maxHp)) * 100));
   const stamPct = Math.max(0, Math.min(100, (hud.stamina / Math.max(1, hud.maxStamina)) * 100));
   const ultPct = Math.max(0, Math.min(100, hud.ultimate));
+  const poisonPct = Math.max(0, Math.min(100, hud.poisonBuildup));
+  const resolveInfo = getResolveTitle(hud.resolve);
+  const healKey = formatKeyLabel(hud.keyBindings.heal);
+  const ultKey = formatKeyLabel(hud.keyBindings.ultimate);
+  const antKey = formatKeyLabel(hud.keyBindings.antidote);
+  const grappleKey = formatKeyLabel(hud.keyBindings.grapple);
+  const leftKey = formatKeyLabel(hud.keyBindings.left);
+  const rightKey = formatKeyLabel(hud.keyBindings.right);
+  const dashKey = formatKeyLabel(hud.keyBindings.dash);
+  const lightKey = formatKeyLabel(hud.keyBindings.lightAttack);
+  const interactKey = formatKeyLabel(hud.keyBindings.interact);
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 sm:p-4 md:p-5">
-      {/* Top Row: Left Vitality Cluster + Center Single Objective + Right Minimap & Controls */}
-      <div className="flex items-start justify-between gap-3">
-        {/* Top-Left: Health, Stamina, Ultimate, Flask Vials, Ash Shards */}
-        <div className="flex flex-col gap-1.5 min-w-[200px] sm:min-w-[235px] max-w-[285px]">
+      {/* Top Band: Left Vitality Cluster + Center Single Objective + Right Minimap & Controls */}
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-start justify-between gap-3">
+        {/* Top-Left: Health, Stamina, Ultimate, Flask Vials, Ash Shards, Poison, Grapple & Resolve */}
+        <div className="flex flex-col gap-1.5 min-w-[205px] sm:min-w-[245px] max-w-[300px]">
           <div className="rounded border border-stone-700/60 bg-[#0d0f15]/90 px-3 py-2.5 shadow-lg">
             {/* HP Bar with Ghost Trail */}
             <div className="flex items-center justify-between text-xs mb-1">
@@ -117,7 +136,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             {/* Ultimate Bar */}
             <div className="mt-2 flex items-center justify-between text-[11px] mb-0.5">
               <span className={ultPct >= 100 ? 'font-semibold text-amber-300' : 'text-stone-400'}>
-                {ultPct >= 100 ? 'CELESTIAL WRATH [Q]' : 'CELESTIAL WRATH'}
+                {ultPct >= 100 ? `CELESTIAL WRATH [${ultKey}]` : 'CELESTIAL WRATH'}
               </span>
               <span className="font-mono-nums text-amber-300">{ultPct}%</span>
             </div>
@@ -129,7 +148,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
           </div>
 
-          {/* Flask Sockets, Tonic & Ash Shards Row */}
+          {/* Flask Sockets, Antidote, Tonic & Ash Shards Row */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-stone-700/60 bg-[#0d0f15]/90 px-3 py-1.5 shadow">
             <div
               className="flex items-center gap-1"
@@ -149,25 +168,127 @@ export const GameHud: React.FC<GameHudProps> = ({
                   </svg>
                 );
               })}
-              <span className="ml-0.5 text-[10px] text-stone-400 font-mono-nums">[R]</span>
+              <span className="ml-0.5 text-[10px] text-stone-400 font-mono-nums">[{healKey}]</span>
               {hud.tonicCharges > 0 && (
                 <button
                   type="button"
                   onClick={onUseTonic}
-                  className="pointer-events-auto ml-1.5 rounded border border-sky-700/70 bg-sky-950/60 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 hover:border-sky-400 cursor-pointer"
+                  className="pointer-events-auto ml-1 rounded border border-sky-700/70 bg-sky-950/60 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 hover:border-sky-400 cursor-pointer"
                   title="Use Ash Tonic [V]"
                 >
                   Tonic ×{hud.tonicCharges} [V]
                 </button>
               )}
+              {hud.antidoteCharges > 0 && (
+                <button
+                  type="button"
+                  onClick={onUseAntidote}
+                  data-testid="hud-antidote-btn"
+                  className={`pointer-events-auto ml-1 flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer ${
+                    hud.isPoisoned || hud.poisonBuildup > 0
+                      ? 'border-emerald-400 bg-emerald-950/90 text-emerald-100 ring-1 ring-emerald-400/75'
+                      : 'border-emerald-800/70 bg-emerald-950/50 text-emerald-300 hover:border-emerald-500'
+                  }`}
+                  title={`Drink Antidote Draught [${antKey}] — Purges Poison & Buildup`}
+                >
+                  <FlaskConical className="h-3 w-3" aria-hidden="true" />
+                  <span>×{hud.antidoteCharges} [{antKey}]</span>
+                </button>
+              )}
             </div>
 
-            <div className="flex items-center gap-2.5 text-xs font-mono-nums">
+            <div className="flex items-center gap-2 text-xs font-mono-nums">
               <span data-testid="hud-shards" className="text-amber-300 font-semibold">
                 {hud.ashShards} Shards
               </span>
               <span className="text-stone-400">Lv.{hud.level}</span>
             </div>
+          </div>
+
+          {/* Poison Buildup / Active Poison Warning */}
+          {(hud.poisonBuildup > 0 || hud.isPoisoned) && (
+            <div
+              data-testid="poison-meter"
+              className={`rounded border px-2.5 py-1.5 text-[11px] shadow ${
+                hud.isPoisoned
+                  ? 'border-emerald-500/80 bg-emerald-950/90 text-emerald-200'
+                  : 'border-emerald-800/70 bg-[#0d1512]/90 text-emerald-300'
+              }`}
+            >
+              <div className="flex items-center justify-between mb-1 font-semibold">
+                <span>{hud.isPoisoned ? 'POISONED (Healing -40%)' : 'POISON BUILDUP'}</span>
+                <span className="font-mono-nums">
+                  {hud.isPoisoned
+                    ? hud.antidoteCharges > 0
+                      ? `[${antKey}] Cure`
+                      : 'Seek Shrine'
+                    : `${Math.round(poisonPct)}%`}
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-sm bg-stone-900">
+                <div
+                  className={hud.isPoisoned ? 'h-full bg-lime-400' : 'h-full bg-emerald-500'}
+                  style={{ width: `${hud.isPoisoned ? 100 : poisonPct}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Compact Spirit Grapple Indicator (Unlocked after Rootbound Saint) */}
+          {hud.hasSpiritGrapple && (
+            <div
+              data-testid="hud-grapple-badge"
+              className={`rounded border px-2.5 py-1 text-[11px] flex items-center justify-between shadow ${
+                hud.grappleTargetLabel
+                  ? 'border-teal-400/80 bg-teal-950/85 text-teal-100'
+                  : 'border-stone-700/70 bg-[#0d0f15]/90 text-stone-300'
+              }`}
+            >
+              <span className="flex items-center gap-1.5 font-medium truncate">
+                <Anchor className="h-3.5 w-3.5 text-teal-300 shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  {hud.grappleTargetLabel ? hud.grappleTargetLabel : 'Spirit Grapple'}
+                </span>
+              </span>
+              <span className="font-mono-nums text-[10px] font-semibold text-teal-300 shrink-0 ml-2">
+                {hud.grappleCooldown > 0 ? `${hud.grappleCooldown.toFixed(1)}s` : `[${grappleKey}]`}
+              </span>
+            </div>
+          )}
+
+          {/* Compact Resolve Indicator (Collapsed unless expanded for 3s upon change) */}
+          <div
+            data-testid="hud-resolve-badge"
+            title={`Resolve ${hud.resolve}/100 (${resolveInfo.label}) — Shapes NPC trust, endings & rewards. Spare foes to raise; Absorb to darken.`}
+            className={`pointer-events-auto rounded border px-2.5 py-1 text-[11px] flex items-center justify-between transition-all ${
+              hud.resolveExpandedTimer > 0
+                ? 'border-sky-500/80 bg-sky-950/90 text-sky-100 shadow-lg'
+                : 'border-stone-800/80 bg-[#0d0f15]/85 text-stone-300'
+            }`}
+          >
+            <span className="flex items-center gap-1.5 font-medium">
+              <Sparkles
+                className={`h-3 w-3 ${
+                  resolveInfo.tone === 'mercy'
+                    ? 'text-sky-300'
+                    : resolveInfo.tone === 'ash'
+                    ? 'text-red-400'
+                    : 'text-amber-300'
+                }`}
+                aria-hidden="true"
+              />
+              <span>
+                {hud.resolveExpandedTimer > 0
+                  ? `Resolve: ${hud.resolve} · ${resolveInfo.label}`
+                  : 'Resolve'}
+              </span>
+            </span>
+            <span className="font-mono-nums font-semibold">
+              {hud.resolve}
+              {hud.resolveExpandedTimer > 0 && hud.lastResolveDelta !== 0
+                ? ` (${hud.lastResolveDelta > 0 ? '+' : ''}${hud.lastResolveDelta})`
+                : ''}
+            </span>
           </div>
 
           {hud.droppedShards && (
@@ -183,8 +304,8 @@ export const GameHud: React.FC<GameHudProps> = ({
           )}
         </div>
 
-        {/* Top-Center: ONE Clear Main Objective (Desktop) */}
-        <div className="hidden lg:flex flex-col items-center max-w-md pt-0.5">
+        {/* Top-Center: ONE Clear Main Objective (Tablet / Desktop) */}
+        <div className="hidden md:flex flex-col items-center max-w-md pt-0.5">
           <div
             data-testid="main-objective"
             className="rounded border border-stone-700/70 bg-[#0d0f15]/90 px-4 py-1.5 text-center shadow-lg"
@@ -275,7 +396,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           {/* Minimap Projection */}
           <div className="hidden sm:block rounded border border-stone-700/70 bg-[#0d0f15]/90 p-2 shadow-lg">
             <div className="flex items-center justify-between text-[10px] text-stone-400 mb-1 gap-3">
-              <span className="truncate max-w-[165px] font-medium text-stone-300">
+              <span className="truncate max-w-[205px] font-medium text-stone-300">
                 {hud.zoneName}
               </span>
               <span className="font-mono-nums">
@@ -284,7 +405,7 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
             <svg
               viewBox={`0 0 ${WORLD_WIDTH_TILES} ${WORLD_HEIGHT_TILES}`}
-              className="h-10 w-56 bg-[#07080c] rounded-sm border border-stone-800"
+              className="h-10 w-60 bg-[#07080c] rounded-sm border border-stone-800"
             >
               {ROOM_ZONES.map((r) => {
                 const isTunnel = r.id === 'underground_tunnel';
@@ -314,6 +435,12 @@ export const GameHud: React.FC<GameHudProps> = ({
               {!hud.sanctumGateOpen && (
                 <rect x={SANCTUM_GATE_COL} y="17" width="3" height="7" fill="#ef4444" />
               )}
+              {!hud.villageNorthGateOpen && (
+                <rect x={SANCTUM_EAST_GATE_COL} y="17" width="3" height="7" fill="#f59e0b" />
+              )}
+              {!hud.hasSpiritGrapple && (
+                <rect x={SAINT_ARENA_GATE_COL} y="15" width="3" height="8" fill="#10b981" />
+              )}
 
               {hud.minimapEntities.map((m, i) => {
                 if (m.kind === 'player') {
@@ -341,17 +468,18 @@ export const GameHud: React.FC<GameHudProps> = ({
               })}
             </svg>
           </div>
+          </div>
         </div>
-      </div>
 
-      {/* Compact single-line Main Objective on smaller viewports */}
-      <div className="flex lg:hidden justify-center mt-1">
-        <div
-          data-testid="main-objective-mobile"
-          className="rounded border border-stone-700/70 bg-[#0d0f15]/90 px-3 py-1 text-center text-[11px] text-stone-200 truncate max-w-full"
-        >
-          <span className="font-semibold text-amber-400 mr-1.5">Objective:</span>
-          <span>{hud.mainObjective}</span>
+        {/* Compact single-line Main Objective on smaller mobile viewports */}
+        <div className="flex md:hidden justify-center">
+          <div
+            data-testid="main-objective-mobile"
+            className="rounded border border-stone-700/70 bg-[#0d0f15]/90 px-3 py-1 text-center text-[11px] text-stone-200 truncate max-w-full"
+          >
+            <span className="font-semibold text-amber-400 mr-1.5">Objective:</span>
+            <span>{hud.mainObjective}</span>
+          </div>
         </div>
       </div>
 
@@ -387,8 +515,30 @@ export const GameHud: React.FC<GameHudProps> = ({
               />
             </div>
             <p className="mt-1 text-center text-[11px] text-stone-400">
-              Move with WASD / Arrows · Phase-Dash [Shift] to weave past embers
+              {hud.spiritRealm.subtitle
+                ? `${hud.spiritRealm.subtitle} · Move with WASD / Arrows · Phase-Dash [${dashKey}]`
+                : `Move with WASD / Arrows · Phase-Dash [${dashKey}] to weave past embers`}
             </p>
+          </div>
+        )}
+
+        {hud.outcomeScene && (
+          <div
+            data-testid="outcome-scene-banner"
+            className={`rounded border px-7 py-3 text-center shadow-2xl max-w-lg ${
+              hud.outcomeScene.tone === 'mercy'
+                ? 'border-sky-500/70 bg-sky-950/92 text-sky-100'
+                : hud.outcomeScene.tone === 'absorb'
+                ? 'border-red-600/70 bg-red-950/92 text-red-100'
+                : hud.outcomeScene.tone === 'grapple'
+                ? 'border-teal-500/80 bg-teal-950/92 text-teal-100'
+                : 'border-amber-600/70 bg-[#12141c]/95 text-amber-100'
+            }`}
+          >
+            <div className="font-display text-sm font-bold tracking-wider uppercase">
+              {hud.outcomeScene.title}
+            </div>
+            <p className="mt-1 text-xs text-stone-200">{hud.outcomeScene.line}</p>
           </div>
         )}
 
@@ -457,7 +607,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   onClick={() => onQteAction('hit')}
                   className="w-full rounded border border-amber-500 bg-amber-700 py-2 text-xs font-bold text-stone-50 hover:bg-amber-600 cursor-pointer"
                 >
-                  Strike Now [J / Space]
+                  Strike Now [{lightKey} / Space]
                 </button>
               </div>
             )}
@@ -469,21 +619,21 @@ export const GameHud: React.FC<GameHudProps> = ({
                   onClick={() => onQteAction('left')}
                   className="rounded border border-stone-700 bg-stone-900 py-2 text-xs font-semibold text-stone-100 hover:border-amber-500 cursor-pointer"
                 >
-                  ← Left [A]
+                  ← Left [{leftKey}]
                 </button>
                 <button
                   type="button"
                   onClick={() => onQteAction('dash')}
                   className="rounded border border-amber-500 bg-amber-700 py-2 text-xs font-bold text-stone-50 hover:bg-amber-600 cursor-pointer"
                 >
-                  Dash [Shift]
+                  Dash [{dashKey}]
                 </button>
                 <button
                   type="button"
                   onClick={() => onQteAction('right')}
                   className="rounded border border-stone-700 bg-stone-900 py-2 text-xs font-semibold text-stone-100 hover:border-amber-500 cursor-pointer"
                 >
-                  Right [D] →
+                  Right [{rightKey}] →
                 </button>
               </div>
             )}
@@ -501,7 +651,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   onClick={() => onQteAction('hit')}
                   className="w-full rounded border border-amber-500 bg-amber-700 py-2 text-xs font-bold text-stone-50 hover:bg-amber-600 cursor-pointer"
                 >
-                  Break Free! [Mash J or E]
+                  Break Free! [Mash {lightKey} or {interactKey}]
                 </button>
               </div>
             )}
@@ -521,7 +671,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   onPointerLeave={() => onVirtualAction('interact', false)}
                   className="w-full rounded border border-sky-500 bg-sky-800 py-2 text-xs font-bold text-stone-50 hover:bg-sky-700 cursor-pointer"
                 >
-                  Hold to Brace [Hold E / Shift / L]
+                  Hold to Brace [Hold {interactKey} / {dashKey}]
                 </button>
               </div>
             )}
@@ -543,7 +693,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
         )}
 
-        {/* Boss Kneeling Mercy Choice Overlay */}
+        {/* Boss & Practice Dummy Kneeling Mercy Choice Overlay */}
         {hud.mercyChoice && (
           <div
             data-testid="mercy-choice-overlay"
@@ -556,6 +706,11 @@ export const GameHud: React.FC<GameHudProps> = ({
               <h3 className="font-display text-xl font-bold text-stone-100 mt-1">
                 {hud.mercyChoice.name} Kneels Before You
               </h3>
+              {hud.mercyChoice.isPractice && (
+                <p className="mt-1 text-[11px] text-sky-300">
+                  Training Yard Practice · Demonstrates Spare, Defeat &amp; Absorb without changing Resolve or Save
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -566,7 +721,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               >
                 <div className="flex items-center gap-1.5 text-xs font-bold text-sky-200">
                   <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>[1] Spare</span>
+                  <span>{hud.mercyChoice.spareLabel ?? '[1] Spare'}</span>
                 </div>
                 <p className="mt-1.5 text-[11px] leading-relaxed text-stone-300">
                   {hud.mercyChoice.spareSummary}
@@ -580,7 +735,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               >
                 <div className="flex items-center gap-1.5 text-xs font-bold text-amber-200">
                   <Shield className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>[2] Defeat</span>
+                  <span>{hud.mercyChoice.defeatLabel ?? '[2] Defeat'}</span>
                 </div>
                 <p className="mt-1.5 text-[11px] leading-relaxed text-stone-300">
                   {hud.mercyChoice.defeatSummary}
@@ -593,7 +748,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 className="rounded border border-red-600/80 bg-red-950/45 p-3 text-left hover:border-red-400 hover:bg-red-900/55 cursor-pointer"
               >
                 <div className="flex items-center gap-1.5 text-xs font-bold text-red-200">
-                  <span>[3] Absorb Ember</span>
+                  <span>{hud.mercyChoice.absorbLabel ?? '[3] Absorb Ember'}</span>
                 </div>
                 <p className="mt-1.5 text-[11px] leading-relaxed text-stone-300">
                   {hud.mercyChoice.absorbSummary}
@@ -712,6 +867,31 @@ export const GameHud: React.FC<GameHudProps> = ({
             </button>
           </div>
           <div className="flex items-center gap-1.5">
+            {hud.hasSpiritGrapple && (
+              <button
+                type="button"
+                aria-label="Spirit Grapple"
+                onTouchStart={() => onVirtualAction('grapple', true)}
+                onTouchEnd={() => onVirtualAction('grapple', false)}
+                onClick={() => {
+                  onVirtualAction('grapple', true);
+                  window.setTimeout(() => onVirtualAction('grapple', false), 60);
+                }}
+                className="h-10 px-2 rounded border border-teal-600 bg-teal-950/85 text-xs font-semibold text-teal-200"
+              >
+                {grappleKey}
+              </button>
+            )}
+            {hud.antidoteCharges > 0 && (hud.isPoisoned || hud.poisonBuildup > 0) && (
+              <button
+                type="button"
+                aria-label="Use Antidote"
+                onClick={onUseAntidote}
+                className="h-10 px-2 rounded border border-emerald-500 bg-emerald-950/85 text-xs font-semibold text-emerald-200"
+              >
+                Cure
+              </button>
+            )}
             <button
               type="button"
               aria-label="Jump"

@@ -2,18 +2,36 @@ import {
   AWAKENING_LEVER_GATE_COL,
   CRYPT_GATE_COL,
   CRYPT_PUZZLE_GATE_COL,
+  SAINT_ARENA_GATE_COL,
+  SANCTUM_EAST_GATE_COL,
   SANCTUM_GATE_COL,
+  SECRET_BARK_WALL_COL,
   SHORTCUT_GATE_COL,
   TUNNEL_SECRET_WALL_COL,
   VILLAGE_OFFSET_X,
   getRoomAtTile,
 } from './levelData';
 import type { EnemySim, PlayerSim, SpiritRealmSim, WorldRenderState } from './simTypes';
+import type { HeartRootChoice } from './types';
 
 const CHUNK_TILES = 64;
 
+function isForestRoomId(roomId: string): boolean {
+  return (
+    roomId === 'forest_trail' ||
+    roomId === 'moonpool_hollow' ||
+    roomId === 'blighted_mire' ||
+    roomId === 'sunless_thicket' ||
+    roomId === 'elder_grove' ||
+    roomId === 'heart_root_arena' ||
+    roomId === 'anchor_grotto' ||
+    roomId === 'canopy_ascent'
+  );
+}
+
 export class GameRenderer {
   private ambientDust: { x: number; y: number; r: number; speed: number; alpha: number }[] = [];
+  private forestMotes: { x: number; y: number; r: number; speed: number; phase: number; kind: 'firefly' | 'leaf' | 'spore' }[] = [];
   private cachedSkyKey = '';
   private cachedSkyGrad: CanvasGradient | null = null;
   private cachedFogGrad: CanvasGradient | null = null;
@@ -30,6 +48,17 @@ export class GameRenderer {
         alpha: 0.15 + Math.random() * 0.4,
       });
     }
+    for (let i = 0; i < 56; i++) {
+      const kind = i % 3 === 0 ? 'firefly' : i % 3 === 1 ? 'leaf' : 'spore';
+      this.forestMotes.push({
+        x: Math.random() * 1600,
+        y: Math.random() * 900,
+        r: kind === 'leaf' ? 3 + Math.random() * 2 : 1.5 + Math.random() * 2,
+        speed: kind === 'firefly' ? 10 + Math.random() * 14 : 18 + Math.random() * 22,
+        phase: Math.random() * Math.PI * 2,
+        kind,
+      });
+    }
   }
 
   private getTileChunk(state: WorldRenderState, chunkIdx: number): HTMLCanvasElement {
@@ -38,9 +67,13 @@ export class GameRenderer {
       state.shortcutOpen ? '1' : '0',
       state.awakeningGateOpen ? '1' : '0',
       state.tunnelWallBroken ? '1' : '0',
+      state.secretBarkBroken ? '1' : '0',
       state.hasCryptKey ? '1' : '0',
       state.cryptPuzzleSolved ? '1' : '0',
       state.sanctumGateOpen ? '1' : '0',
+      state.villageNorthGateOpen ? '1' : '0',
+      state.hasSpiritGrapple ? '1' : '0',
+      state.heartRootChoice,
     ].join(':');
 
     if (this.tileCacheKey !== key) {
@@ -63,7 +96,7 @@ export class GameRenderer {
     const tctx = canvas.getContext('2d');
     if (!tctx) return canvas;
 
-    // Background temple, hall, chapel, crypt & sanctum pillars baked into terrain cache
+    // Background temple, hall, chapel, crypt, sanctum & forest ancient trunk pillars baked into terrain cache
     const O = VILLAGE_OFFSET_X;
     const pillarCols = [
       4,
@@ -96,14 +129,40 @@ export class GameRenderer {
       594,
       606,
       615,
+      656,
+      672,
+      696,
+      718,
+      742,
+      766,
+      796,
+      818,
+      844,
+      864,
+      886,
+      912,
+      932,
+      956,
+      972,
     ];
     for (const col of pillarCols) {
       if (col < startTx - 2 || col >= endTx + 2) continue;
       const px = (col - startTx) * ts;
-      tctx.fillStyle = '#181a22';
-      tctx.fillRect(px, 6 * ts, ts * 1.1, 18 * ts);
-      tctx.fillStyle = '#242733';
-      tctx.fillRect(px + 3, 6 * ts, 6, 18 * ts);
+      if (col >= 648) {
+        // Ancient gnarled forest trees / mossy monoliths
+        tctx.fillStyle = '#0e1916';
+        tctx.fillRect(px, 3 * ts, ts * 1.3, 20 * ts);
+        tctx.fillStyle = '#172922';
+        tctx.fillRect(px + 4, 3 * ts, 8, 20 * ts);
+        tctx.fillStyle = state.heartRootChoice === 'purified' ? '#2e6f56' : '#1b4332';
+        tctx.fillRect(px + 2, 18 * ts, ts * 1.2, 5);
+        tctx.fillRect(px + 6, 12 * ts, ts * 0.9, 4);
+      } else {
+        tctx.fillStyle = '#181a22';
+        tctx.fillRect(px, 6 * ts, ts * 1.1, 18 * ts);
+        tctx.fillStyle = '#242733';
+        tctx.fillRect(px + 3, 6 * ts, 6, 18 * ts);
+      }
     }
 
     for (let ty = 0; ty < map.height; ty++) {
@@ -117,9 +176,15 @@ export class GameRenderer {
         if (state.cryptPuzzleSolved && tx === CRYPT_PUZZLE_GATE_COL && ty >= 16 && ty <= 22)
           continue;
         if (state.sanctumGateOpen && tx === SANCTUM_GATE_COL && ty >= 18 && ty <= 23) continue;
+        if (state.villageNorthGateOpen && tx === SANCTUM_EAST_GATE_COL && ty >= 17 && ty <= 23)
+          continue;
+        if (state.secretBarkBroken && tx === SECRET_BARK_WALL_COL && ty >= 16 && ty <= 21)
+          continue;
+        if (state.hasSpiritGrapple && tx === SAINT_ARENA_GATE_COL && ty >= 15 && ty <= 22)
+          continue;
 
         const tile = map.tiles[ty * map.width + tx];
-        if (tile === 0 || tile === 4) continue;
+        if (tile === 0 || tile === 4 || tile === 7) continue;
 
         const px = (tx - startTx) * ts;
         const py = ty * ts;
@@ -140,7 +205,19 @@ export class GameRenderer {
             tx === CRYPT_PUZZLE_GATE_COL &&
             aboveTy >= 16 &&
             aboveTy <= 22) ||
-          (state.sanctumGateOpen && tx === SANCTUM_GATE_COL && aboveTy >= 18 && aboveTy <= 23);
+          (state.sanctumGateOpen && tx === SANCTUM_GATE_COL && aboveTy >= 18 && aboveTy <= 23) ||
+          (state.villageNorthGateOpen &&
+            tx === SANCTUM_EAST_GATE_COL &&
+            aboveTy >= 17 &&
+            aboveTy <= 23) ||
+          (state.secretBarkBroken &&
+            tx === SECRET_BARK_WALL_COL &&
+            aboveTy >= 16 &&
+            aboveTy <= 21) ||
+          (state.hasSpiritGrapple &&
+            tx === SAINT_ARENA_GATE_COL &&
+            aboveTy >= 15 &&
+            aboveTy <= 22);
         const above = aboveIsOpenedGate ? 0 : rawAbove;
 
         if (tile === 1) {
@@ -161,6 +238,55 @@ export class GameRenderer {
             tctx.fillStyle = '#5c5548';
             if ((tx * 7) % 3 === 0) tctx.fillRect(px + 4, py, 10, 3);
           }
+        } else if (tile === 5) {
+          // Whispering Forest mossy root-stone
+          tctx.fillStyle = '#121d1a';
+          tctx.fillRect(px, py, ts, ts);
+          tctx.fillStyle = '#1a2b25';
+          tctx.fillRect(px + 1, py + 1, ts - 2, ts - 2);
+          tctx.fillStyle = '#0d1513';
+          tctx.fillRect(px, py + 16, ts, 2);
+          if ((tx + ty) % 2 === 0) tctx.fillRect(px + 14, py, 2, 16);
+          if (above === 0 || above === 7) {
+            const mossMain =
+              state.heartRootChoice === 'purified'
+                ? '#34d399'
+                : state.heartRootChoice === 'claimed'
+                ? '#5b21b6'
+                : '#15803d';
+            const mossAccent =
+              state.heartRootChoice === 'purified'
+                ? '#fde68a'
+                : state.heartRootChoice === 'claimed'
+                ? '#10b981'
+                : '#4ade80';
+            tctx.fillStyle = mossMain;
+            tctx.fillRect(px, py, ts, 5);
+            tctx.fillStyle = mossAccent;
+            if ((tx * 5) % 3 === 0) tctx.fillRect(px + 3, py - 2, 6, 3);
+            if ((tx * 3) % 2 === 0) tctx.fillRect(px + 19, py - 1, 5, 2);
+          }
+        } else if (tile === 6) {
+          // Poison mire bed
+          tctx.fillStyle = '#082012';
+          tctx.fillRect(px, py, ts, ts);
+          tctx.fillStyle = '#14532d';
+          tctx.fillRect(px + 2, py + 6, ts - 4, ts - 6);
+        } else if (tile === 8) {
+          // Thorn bramble hazard
+          tctx.fillStyle = '#1f1617';
+          tctx.fillRect(px + 2, py + 16, ts - 4, 16);
+          tctx.fillStyle = '#7f1d1d';
+          for (let s = 2; s < ts - 4; s += 7) {
+            tctx.beginPath();
+            tctx.moveTo(px + s, py + 28);
+            tctx.lineTo(px + s + 3.5, py + 9);
+            tctx.lineTo(px + s + 7, py + 28);
+            tctx.closePath();
+            tctx.fill();
+          }
+          tctx.fillStyle = '#65a30d';
+          tctx.fillRect(px + 3, py + 26, ts - 6, 4);
         } else if (tile === 3) {
           const isGate =
             tx === SHORTCUT_GATE_COL ||
@@ -168,23 +294,36 @@ export class GameRenderer {
             tx === CRYPT_GATE_COL ||
             tx === CRYPT_PUZZLE_GATE_COL ||
             tx === SANCTUM_GATE_COL ||
+            tx === SANCTUM_EAST_GATE_COL ||
+            tx === SAINT_ARENA_GATE_COL ||
+            tx === SECRET_BARK_WALL_COL ||
             tx === TUNNEL_SECRET_WALL_COL;
-          tctx.fillStyle = isGate ? '#3b2e26' : '#26242c';
+          tctx.fillStyle = isGate ? '#3b2e26' : tx >= 648 ? '#182420' : '#26242c';
           tctx.fillRect(px, py, ts, ts);
-          tctx.fillStyle = isGate ? '#594132' : '#33313b';
+          tctx.fillStyle = isGate ? '#594132' : tx >= 648 ? '#23352e' : '#33313b';
           tctx.fillRect(px + 2, py + 2, ts - 4, ts - 4);
           tctx.fillStyle = '#16141a';
           tctx.fillRect(px, py + 15, ts, 2);
           if (isGate) {
-            tctx.fillStyle = '#92400e';
+            tctx.fillStyle =
+              tx === SAINT_ARENA_GATE_COL
+                ? '#10b981'
+                : tx === SECRET_BARK_WALL_COL
+                ? '#b45309'
+                : '#92400e';
             tctx.fillRect(px + 12, py + 4, 8, ts - 8);
           }
         } else if (tile === 2) {
-          tctx.fillStyle = '#4a3525';
+          const isForestPlat = tx >= 648;
+          tctx.fillStyle = isForestPlat ? '#2b3a2e' : '#4a3525';
           tctx.fillRect(px, py, ts, 9);
-          tctx.fillStyle = '#6e4e35';
+          tctx.fillStyle = isForestPlat
+            ? state.heartRootChoice === 'purified'
+              ? '#6ee7b7'
+              : '#4d7c58'
+            : '#6e4e35';
           tctx.fillRect(px, py, ts, 3);
-          tctx.fillStyle = '#2a1d14';
+          tctx.fillStyle = isForestPlat ? '#18241d' : '#2a1d14';
           tctx.fillRect(px + 4, py + 9, 4, 4);
           tctx.fillRect(px + ts - 8, py + 9, 4, 4);
         }
@@ -208,8 +347,8 @@ export class GameRenderer {
     const playerTy = Math.floor((state.player.y + state.player.h * 0.5) / state.map.tileSize);
     const room = getRoomAtTile(playerTx, playerTy);
 
-    // 1. Sky & Parallax Ruin Backdrop
-    this.drawBackdrop(ctx, viewW, viewH, camX, state.time, room.id);
+    // 1. Sky & Parallax Ruin / Forest Backdrop
+    this.drawBackdrop(ctx, viewW, viewH, camX, state.time, room.id, state.heartRootChoice);
 
     ctx.save();
     ctx.translate(-camX, -camY);
@@ -254,10 +393,10 @@ export class GameRenderer {
     // 6. Enemies
     for (const enemy of state.enemies) {
       if (enemy.x + enemy.w < camX - 120 || enemy.x > camX + viewW + 120) continue;
-      this.drawEnemy(ctx, enemy, state.time, state.lockOnTargetId === enemy.id);
+      this.drawEnemy(ctx, enemy, state.time, state.lockOnTargetId === enemy.id, state.antidoteKeyLabel);
     }
 
-    // 7. Player Afterimages & Protagonist
+    // 7. Player Afterimages, Spirit Tether & Protagonist
     this.drawPlayer(ctx, state.player, state);
 
     // 8. Projectiles
@@ -271,10 +410,10 @@ export class GameRenderer {
 
     ctx.restore();
 
-    // 11. Screen-space mist, drifting ash & Awakening intro / low-HP vignette
-    this.drawAtmosphereOverlay(ctx, viewW, viewH, state);
+    // 11. Screen-space mist, drifting ash / forest motes & Awakening intro / low-HP vignette
+    this.drawAtmosphereOverlay(ctx, viewW, viewH, state, room.id);
 
-    // 12. Spirit Realm Bullet-Hell Arena Overlay (Vaelkor Phase 3 & Chapel Trial)
+    // 12. Spirit Realm Bullet-Hell Arena Overlay (Vaelkor Phase 3, Prelude, Drill & Chapel Trial)
     if (state.spiritRealm?.active) {
       this.drawSpiritRealm(ctx, viewW, viewH, state.spiritRealm, state.time);
     }
@@ -286,13 +425,45 @@ export class GameRenderer {
     h: number,
     camX: number,
     time: number,
-    roomId: string
+    roomId: string,
+    heartRootChoice: HeartRootChoice
   ): void {
-    const key = `${w}x${h}:${roomId}`;
+    const isForest = isForestRoomId(roomId);
+    const key = `${w}x${h}:${roomId}:${heartRootChoice}`;
     if (key !== this.cachedSkyKey || !this.cachedSkyGrad || !this.cachedFogGrad) {
       this.cachedSkyKey = key;
       const grad = ctx.createLinearGradient(0, 0, 0, h);
-      if (roomId === 'sanctum') {
+      if (isForest) {
+        if (heartRootChoice === 'purified') {
+          grad.addColorStop(0, '#09181f');
+          grad.addColorStop(0.55, '#133238');
+          grad.addColorStop(1, '#1d4945');
+        } else if (heartRootChoice === 'claimed') {
+          grad.addColorStop(0, '#100a1c');
+          grad.addColorStop(0.55, '#1f1636');
+          grad.addColorStop(1, '#172b28');
+        } else if (roomId === 'blighted_mire') {
+          grad.addColorStop(0, '#071314');
+          grad.addColorStop(0.55, '#102924');
+          grad.addColorStop(1, '#163729');
+        } else if (roomId === 'sunless_thicket') {
+          grad.addColorStop(0, '#050c12');
+          grad.addColorStop(0.55, '#0b1c22');
+          grad.addColorStop(1, '#10272a');
+        } else if (roomId === 'moonpool_hollow' || roomId === 'anchor_grotto') {
+          grad.addColorStop(0, '#071221');
+          grad.addColorStop(0.55, '#0e2538');
+          grad.addColorStop(1, '#163744');
+        } else {
+          grad.addColorStop(0, '#08131a');
+          grad.addColorStop(0.55, '#11262e');
+          grad.addColorStop(1, '#193538');
+        }
+      } else if (roomId === 'sanctum_threshold') {
+        grad.addColorStop(0, '#0d1018');
+        grad.addColorStop(0.55, '#17222b');
+        grad.addColorStop(1, '#203036');
+      } else if (roomId === 'sanctum') {
         grad.addColorStop(0, '#0c0910');
         grad.addColorStop(0.55, '#22141c');
         grad.addColorStop(1, '#33191c');
@@ -323,11 +494,19 @@ export class GameRenderer {
       }
       this.cachedSkyGrad = grad;
 
-      const fogGrad = ctx.createLinearGradient(0, h * 0.56, 0, h);
+      const fogGrad = ctx.createLinearGradient(0, h * 0.52, 0, h);
       fogGrad.addColorStop(0, 'rgba(38, 45, 62, 0)');
       fogGrad.addColorStop(
         1,
-        roomId === 'burning_homes' ? 'rgba(62, 30, 24, 0.55)' : 'rgba(30, 34, 46, 0.58)'
+        isForest
+          ? heartRootChoice === 'purified'
+            ? 'rgba(52, 211, 153, 0.22)'
+            : heartRootChoice === 'claimed'
+            ? 'rgba(109, 40, 217, 0.28)'
+            : 'rgba(16, 62, 54, 0.52)'
+          : roomId === 'burning_homes'
+          ? 'rgba(62, 30, 24, 0.55)'
+          : 'rgba(30, 34, 46, 0.58)'
       );
       this.cachedFogGrad = fogGrad;
     }
@@ -338,33 +517,113 @@ export class GameRenderer {
     const isUnderground =
       roomId === 'crypt' || roomId === 'crypt_corridors' || roomId === 'underground_tunnel';
 
-    // Crescent pale moon (surface areas only)
+    // Crescent pale moon (surface & forest canopy)
     if (!isUnderground) {
-      const moonX = w * 0.78 - camX * 0.018;
-      const moonY = h * 0.18;
+      const moonX = w * 0.78 - camX * 0.014;
+      const moonY = h * 0.17;
       for (const [rad, alpha] of [
-        [115, 0.03],
-        [82, 0.04],
-        [56, 0.06],
-        [38, 0.09],
+        [120, 0.03],
+        [86, 0.04],
+        [58, 0.06],
+        [38, 0.1],
       ] as const) {
-        ctx.fillStyle =
-          roomId === 'burning_homes'
-            ? `rgba(251, 146, 60, ${alpha})`
-            : `rgba(235, 224, 198, ${alpha})`;
+        ctx.fillStyle = isForest
+          ? heartRootChoice === 'purified'
+            ? `rgba(167, 243, 208, ${alpha})`
+            : `rgba(125, 211, 252, ${alpha})`
+          : roomId === 'burning_homes'
+          ? `rgba(251, 146, 60, ${alpha})`
+          : `rgba(235, 224, 198, ${alpha})`;
         ctx.beginPath();
         ctx.arc(moonX, moonY, rad, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      ctx.fillStyle = roomId === 'burning_homes' ? '#fed7aa' : '#efe6cf';
+      ctx.fillStyle = isForest ? '#e0f2fe' : roomId === 'burning_homes' ? '#fed7aa' : '#efe6cf';
       ctx.beginPath();
       ctx.arc(moonX, moonY, 26, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = roomId === 'sanctum' ? '#130c14' : '#111623';
+      ctx.fillStyle = isForest ? '#091822' : roomId === 'sanctum' ? '#130c14' : '#111623';
       ctx.beginPath();
       ctx.arc(moonX + 10, moonY - 5, 23, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    if (isForest || roomId === 'sanctum_threshold') {
+      // Diagonal moonlight rays filtering through forest canopy
+      if (isForest && roomId !== 'sunless_thicket') {
+        ctx.save();
+        for (let i = 0; i < 4; i++) {
+          const rx = ((w * 0.22 * i - camX * 0.05) % (w + 300)) - 100;
+          const beamAlpha =
+            heartRootChoice === 'purified' ? 0.08 : 0.045 + 0.015 * Math.sin(time * 0.8 + i);
+          ctx.fillStyle =
+            heartRootChoice === 'claimed'
+              ? `rgba(167, 139, 250, ${beamAlpha})`
+              : `rgba(186, 230, 253, ${beamAlpha})`;
+          ctx.beginPath();
+          ctx.moveTo(rx, 0);
+          ctx.lineTo(rx + 65, 0);
+          ctx.lineTo(rx - 95, h);
+          ctx.lineTo(rx - 175, h);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // Layer 1: Distant misty pine & ridge silhouettes
+      ctx.fillStyle = '#0c1c20';
+      const f1 = -(camX * 0.09) % 360;
+      for (let x = f1 - 360; x <= w + 360; x += 90) {
+        const treeH = h * (0.42 + ((Math.abs(Math.round(x)) * 13) % 18) * 0.01);
+        ctx.beginPath();
+        ctx.moveTo(x + 45, h - treeH);
+        ctx.lineTo(x + 88, h);
+        ctx.lineTo(x + 2, h);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Layer 2: Towering gnarled ancient trunks & ruined stone forest shrines
+      ctx.fillStyle = '#0b1719';
+      const f2 = -(camX * 0.2) % 340;
+      for (let x = f2 - 340; x <= w + 340; x += 340) {
+        ctx.fillRect(x + 36, 0, 28, h);
+        ctx.fillRect(x + 204, 0, 22, h);
+        // Ruined mossy shrine arch in midground
+        ctx.fillStyle = '#112224';
+        ctx.fillRect(x + 106, h * 0.56, 14, h * 0.44);
+        ctx.fillRect(x + 158, h * 0.56, 14, h * 0.44);
+        ctx.fillRect(x + 102, h * 0.54, 74, 10);
+        // Glowing blue mushroom clusters on distant roots
+        const glow = 0.55 + 0.3 * Math.sin(time * 2.2 + x);
+        ctx.fillStyle = `rgba(56, 189, 248, ${glow})`;
+        ctx.beginPath();
+        ctx.arc(x + 70, h * 0.84, 5, Math.PI, 0);
+        ctx.arc(x + 79, h * 0.86, 4, Math.PI, 0);
+        ctx.fill();
+        ctx.fillStyle = '#0b1719';
+      }
+
+      // Layer 3: Hanging canopy roots & vines across top edge
+      if (isForest) {
+        ctx.strokeStyle = '#0e2220';
+        ctx.lineWidth = 3;
+        const f3 = -(camX * 0.35) % 240;
+        for (let x = f3 - 240; x <= w + 240; x += 60) {
+          const sway = Math.sin(time * 1.1 + x * 0.03) * 6;
+          const len = 38 + (Math.abs(Math.round(x * 7)) % 52);
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.quadraticCurveTo(x + sway * 0.5, len * 0.5, x + sway, len);
+          ctx.stroke();
+        }
+      }
+
+      ctx.fillStyle = this.cachedFogGrad;
+      ctx.fillRect(0, h * 0.52, w, h * 0.48);
+      return;
     }
 
     // Parallax Layer 1: Distant mountain / cavern silhouettes
@@ -489,23 +748,131 @@ export class GameRenderer {
       ctx.fillRect(px + 8, py, ts - 16, 4);
     }
 
-    // Crypt Traps (periodic ember jets & wall dart launchers)
+    // Crypt, Forest & Ember Traps (ember jets, wall darts, falling branches, hidden spikes, poison vents)
     for (const trap of state.cryptTraps) {
-      if (trap.x < camX - 80 || trap.x > camX + viewW + 80) continue;
+      if (trap.x < camX - 90 || trap.x > camX + viewW + 90) continue;
       const telegraph = trap.timer > trap.period - 0.55;
-      ctx.fillStyle = '#27272a';
-      ctx.fillRect(trap.x - 10, trap.y - 16, 20, 16);
-      ctx.fillStyle =
-        trap.activeFlashTimer > 0 ? '#ef4444' : telegraph ? '#fbbf24' : '#52525b';
-      ctx.beginPath();
-      ctx.arc(trap.x, trap.y - 8, 5, 0, Math.PI * 2);
-      ctx.fill();
 
-      if (trap.kind === 'ember_jet' && trap.activeFlashTimer > 0) {
-        ctx.fillStyle = 'rgba(249, 115, 22, 0.72)';
-        ctx.fillRect(trap.x - 9, trap.y - 86, 18, 74);
-        ctx.fillStyle = 'rgba(254, 240, 138, 0.85)';
-        ctx.fillRect(trap.x - 4, trap.y - 78, 8, 66);
+      if (trap.kind === 'falling_branch') {
+        const shake = telegraph ? Math.sin(state.time * 48) * 3 : 0;
+        const dropY = trap.activeFlashTimer > 0 ? trap.y - 26 : trap.y - 122;
+        ctx.fillStyle = '#3f2e21';
+        ctx.fillRect(trap.x - 24 + shake, dropY, 48, 12);
+        ctx.fillStyle = telegraph ? '#fbbf24' : '#57534e';
+        ctx.fillRect(trap.x - 20 + shake, dropY + 2, 40, 4);
+      } else if (trap.kind === 'hidden_spike') {
+        ctx.fillStyle = '#143325';
+        ctx.fillRect(trap.x - 16, trap.y - 5, 32, 6);
+        if (telegraph && trap.activeFlashTimer <= 0) {
+          ctx.fillStyle = '#fbbf24';
+          ctx.fillRect(trap.x - 10, trap.y - 7, 20, 3);
+        }
+        if (trap.activeFlashTimer > 0) {
+          ctx.fillStyle = '#991b1b';
+          for (let ox = -12; ox <= 8; ox += 8) {
+            ctx.beginPath();
+            ctx.moveTo(trap.x + ox, trap.y);
+            ctx.lineTo(trap.x + ox + 4, trap.y - 34);
+            ctx.lineTo(trap.x + ox + 8, trap.y);
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+      } else if (trap.kind === 'poison_cloud') {
+        ctx.fillStyle = '#166534';
+        ctx.beginPath();
+        ctx.arc(trap.x, trap.y - 4, 12, Math.PI, 0);
+        ctx.fill();
+        ctx.fillStyle = telegraph || trap.activeFlashTimer > 0 ? '#4ade80' : '#22c55e';
+        ctx.beginPath();
+        ctx.arc(trap.x, trap.y - 6, 5, 0, Math.PI * 2);
+        ctx.fill();
+        if (trap.activeFlashTimer > 0) {
+          const rad = 36 + Math.sin(state.time * 16) * 8;
+          ctx.fillStyle = 'rgba(34, 197, 94, 0.28)';
+          ctx.beginPath();
+          ctx.arc(trap.x, trap.y - 36, rad, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(134, 239, 172, 0.6)';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+      } else {
+        ctx.fillStyle = '#27272a';
+        ctx.fillRect(trap.x - 10, trap.y - 16, 20, 16);
+        ctx.fillStyle =
+          trap.activeFlashTimer > 0 ? '#ef4444' : telegraph ? '#fbbf24' : '#52525b';
+        ctx.beginPath();
+        ctx.arc(trap.x, trap.y - 8, 5, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (trap.kind === 'ember_jet' && trap.activeFlashTimer > 0) {
+          ctx.fillStyle = 'rgba(249, 115, 22, 0.72)';
+          ctx.fillRect(trap.x - 9, trap.y - 86, 18, 74);
+          ctx.fillStyle = 'rgba(254, 240, 138, 0.85)';
+          ctx.fillRect(trap.x - 4, trap.y - 78, 8, 66);
+        }
+      }
+    }
+
+    // Dynamic Forest Mire Pools (tile 6) & Moonpool Shallow Water (tile 7)
+    const minTx = Math.max(648, Math.floor(camX / ts) - 1);
+    const maxTx = Math.min(state.map.width - 1, Math.ceil((camX + viewW) / ts) + 1);
+    for (let tx = minTx; tx <= maxTx; tx++) {
+      for (let ty = 19; ty <= 24; ty++) {
+        const tile = state.map.tiles[ty * state.map.width + tx];
+        if (tile === 6) {
+          const px = tx * ts;
+          const py = ty * ts;
+          const wave = Math.sin(state.time * 4 + tx) * 2;
+          ctx.fillStyle = 'rgba(34, 197, 94, 0.45)';
+          ctx.fillRect(px, py + 2 + wave * 0.4, ts, 7);
+          ctx.fillStyle = '#86efac';
+          const bx = px + ((tx * 17 + Math.floor(state.time * 18)) % (ts - 6)) + 3;
+          const by = py + 5 - ((Math.floor(state.time * 12) + tx * 5) % 8);
+          ctx.beginPath();
+          ctx.arc(bx, by, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (tile === 7) {
+          const px = tx * ts;
+          const py = ty * ts + 14;
+          const ripple = Math.sin(state.time * 3.5 + tx * 0.7) * 1.8;
+          ctx.fillStyle = 'rgba(14, 116, 144, 0.36)';
+          ctx.fillRect(px, py, ts, ts - 14);
+          ctx.fillStyle = 'rgba(186, 230, 253, 0.55)';
+          ctx.fillRect(px, py + ripple, ts, 2.5);
+          // Subtle inverted shimmer if player is wading over this water column
+          const playerCx = state.player.x + state.player.w * 0.5;
+          if (Math.abs(playerCx - (px + ts * 0.5)) < 26) {
+            ctx.fillStyle = 'rgba(224, 242, 254, 0.18)';
+            ctx.fillRect(px + 6, py + 4, ts - 12, 10);
+          }
+        }
+      }
+    }
+
+    // Crumble Platforms
+    for (const cp of state.crumblePlatforms) {
+      if (cp.x + cp.w < camX - 40 || cp.x > camX + viewW + 40) continue;
+      if (cp.state === 'fallen') {
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+        ctx.setLineDash([4, 4]);
+        ctx.strokeRect(cp.x, cp.y, cp.w, cp.h);
+        ctx.setLineDash([]);
+      } else {
+        const jx = cp.state === 'shaking' ? Math.sin(state.time * 55) * 3 : 0;
+        ctx.fillStyle = cp.state === 'shaking' ? '#713f12' : '#364536';
+        ctx.fillRect(cp.x + jx, cp.y, cp.w, cp.h);
+        ctx.fillStyle = cp.state === 'shaking' ? '#f59e0b' : '#4ade80';
+        ctx.fillRect(cp.x + jx, cp.y, cp.w, 3);
+        ctx.strokeStyle = '#1c1917';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(cp.x + jx + cp.w * 0.35, cp.y + 2);
+        ctx.lineTo(cp.x + jx + cp.w * 0.42, cp.y + cp.h - 2);
+        ctx.moveTo(cp.x + jx + cp.w * 0.7, cp.y + 2);
+        ctx.lineTo(cp.x + jx + cp.w * 0.65, cp.y + cp.h - 2);
+        ctx.stroke();
       }
     }
 
@@ -538,6 +905,28 @@ export class GameRenderer {
           ? `rgba(220, 38, 38, ${pulse})`
           : `rgba(245, 158, 11, ${pulse * 0.75})`;
         ctx.fillRect(gx + 8, 18 * ts, 16, 6 * ts);
+      }
+    }
+
+    // Sanctum East Gate (sealed until Vaelkor resolved)
+    if (!state.villageNorthGateOpen) {
+      const gx = SANCTUM_EAST_GATE_COL * ts;
+      if (gx >= camX - 60 && gx <= camX + viewW + 60) {
+        const pulse = 0.45 + 0.25 * Math.sin(state.time * 4);
+        ctx.fillStyle = `rgba(245, 158, 11, ${pulse * 0.65})`;
+        ctx.fillRect(gx + 10, 17 * ts, 12, 7 * ts);
+      }
+    }
+
+    // Heart-Root Arena East Gate (sealed until Rootbound Saint resolved / Spirit Grapple unlocked)
+    if (!state.hasSpiritGrapple || state.bossArenaActive) {
+      const gx = SAINT_ARENA_GATE_COL * ts;
+      if (gx >= camX - 60 && gx <= camX + viewW + 60) {
+        const pulse = 0.45 + 0.25 * Math.sin(state.time * 4.5);
+        ctx.fillStyle = state.bossArenaActive
+          ? `rgba(220, 38, 38, ${pulse})`
+          : `rgba(16, 185, 129, ${pulse * 0.7})`;
+        ctx.fillRect(gx + 10, 15 * ts, 12, 8 * ts);
       }
     }
 
@@ -770,6 +1159,12 @@ export class GameRenderer {
         } else if (prop.id === 'npc_herbalist') {
           robeColor = '#065f46';
           accentColor = '#34d399';
+        } else if (prop.id === 'npc_wren') {
+          robeColor = '#164e63';
+          accentColor = '#38bdf8';
+        } else if (prop.id === 'npc_veyra') {
+          robeColor = '#14532d';
+          accentColor = '#86efac';
         } else if (prop.id.startsWith('npc_villager_')) {
           robeColor = '#475569';
           accentColor = '#fde68a';
@@ -785,6 +1180,14 @@ export class GameRenderer {
           ctx.fillRect(prop.x + 11, prop.y - 32, 3, 28);
           ctx.fillStyle = accentColor;
           ctx.fillRect(prop.x + 7, prop.y - 36, 11, 6);
+        } else if (prop.id === 'npc_veyra') {
+          ctx.strokeStyle = '#a16207';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(prop.x + 10, prop.y - 24, 14, -1.1, 1.1);
+          ctx.stroke();
+          ctx.fillStyle = accentColor;
+          ctx.fillRect(prop.x - 6, prop.y - 44 + bob, 12, 4);
         } else {
           ctx.fillStyle = '#78350f';
           ctx.fillRect(prop.x + 12, prop.y - 46, 3, 46);
@@ -795,7 +1198,11 @@ export class GameRenderer {
         }
       } else if (prop.kind === 'lever') {
         const open =
-          prop.id === 'awakening_lever' ? state.awakeningGateOpen : state.shortcutOpen;
+          prop.id === 'awakening_lever'
+            ? state.awakeningGateOpen
+            : prop.id === 'forest_shortcut_lever'
+            ? state.forestShortcutOpen
+            : state.shortcutOpen;
         ctx.fillStyle = '#3f3f46';
         ctx.fillRect(prop.x - 10, prop.y - 8, 20, 8);
         ctx.strokeStyle = open ? '#34d399' : '#f59e0b';
@@ -831,12 +1238,205 @@ export class GameRenderer {
         ctx.beginPath();
         ctx.arc(prop.x, prop.y - 58, 9, 0, Math.PI * 2);
         ctx.fill();
+      } else if (prop.kind === 'spirit_anchor') {
+        const dormant = !state.hasSpiritGrapple;
+        const isLocked = state.grappleTarget?.id === prop.id;
+        const pulse = 0.7 + 0.25 * Math.sin(t * 4);
+        ctx.fillStyle = dormant ? 'rgba(100, 116, 139, 0.2)' : `rgba(45, 212, 191, ${0.22 * pulse})`;
+        ctx.beginPath();
+        ctx.arc(prop.x, prop.y, isLocked ? 24 : 18, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = dormant ? '#64748b' : isLocked ? '#fef08a' : '#2dd4bf';
+        ctx.lineWidth = isLocked ? 3 : 2;
+        ctx.beginPath();
+        ctx.arc(prop.x, prop.y, 10, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = dormant ? '#94a3b8' : '#5eead4';
+        ctx.beginPath();
+        ctx.moveTo(prop.x, prop.y - 6);
+        ctx.lineTo(prop.x + 6, prop.y);
+        ctx.lineTo(prop.x, prop.y + 6);
+        ctx.lineTo(prop.x - 6, prop.y);
+        ctx.closePath();
+        ctx.fill();
+
+        if (isLocked && state.hasSpiritGrapple) {
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(prop.x, prop.y - 19);
+          ctx.lineTo(prop.x + 19, prop.y);
+          ctx.lineTo(prop.x, prop.y + 19);
+          ctx.lineTo(prop.x - 19, prop.y);
+          ctx.closePath();
+          ctx.stroke();
+
+          ctx.fillStyle = 'rgba(10, 15, 24, 0.85)';
+          ctx.fillRect(prop.x - 15, prop.y - 38, 30, 15);
+          ctx.strokeStyle = '#2dd4bf';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(prop.x - 15, prop.y - 38, 30, 15);
+          ctx.fillStyle = '#fef08a';
+          ctx.font = 'bold 10px "JetBrains Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(state.grappleKeyLabel, prop.x, prop.y - 27);
+        }
+
+        // Generous non-blocking floating prompt in Anchor Grotto (3-Touch Onboarding)
+        if (
+          state.hasSpiritGrapple &&
+          (prop.id === 'anchor_grotto_1' || prop.id === 'anchor_grotto_exit')
+        ) {
+          const promptY = prop.y - (isLocked ? 50 : 30);
+          ctx.fillStyle = 'rgba(9, 15, 24, 0.78)';
+          ctx.fillRect(prop.x - 68, promptY - 12, 136, 17);
+          ctx.fillStyle = '#99f6e4';
+          ctx.font = '600 10px "Plus Jakarta Sans", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(`Press [${state.grappleKeyLabel}] to Grapple`, prop.x, promptY);
+        }
+      } else if (prop.kind === 'antidote_cache') {
+        const used = state.usedAntidoteCaches.has(prop.id);
+        ctx.fillStyle = '#3f2e21';
+        ctx.fillRect(prop.x - 12, prop.y - 12, 24, 12);
+        if (!used) {
+          ctx.fillStyle = 'rgba(16, 185, 129, 0.25)';
+          ctx.beginPath();
+          ctx.arc(prop.x, prop.y - 16, 18, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#34d399';
+          ctx.beginPath();
+          ctx.arc(prop.x - 4, prop.y - 15, 4, 0, Math.PI * 2);
+          ctx.arc(prop.x + 4, prop.y - 16, 5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (prop.kind === 'glowcap') {
+        const picked = state.collectedGlowcaps.has(prop.id);
+        if (!picked) {
+          const pulse = 0.7 + 0.3 * Math.sin(t * 3.8 + prop.x);
+          ctx.fillStyle = `rgba(56, 189, 248, ${0.26 * pulse})`;
+          ctx.beginPath();
+          ctx.arc(prop.x, prop.y - 14, 18, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#cbd5e1';
+          ctx.fillRect(prop.x - 2.5, prop.y - 14, 5, 14);
+          ctx.fillStyle = '#38bdf8';
+          ctx.beginPath();
+          ctx.arc(prop.x, prop.y - 14, 10, Math.PI, 0);
+          ctx.fill();
+          ctx.fillStyle = '#e0f2fe';
+          ctx.fillRect(prop.x - 4, prop.y - 20, 3, 3);
+          ctx.fillRect(prop.x + 2, prop.y - 18, 2, 2);
+        }
+      } else if (prop.kind === 'totem') {
+        const cleansed = state.cleansedTotems.has(prop.id);
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(prop.x - 11, prop.y - 42, 22, 42);
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(prop.x - 14, prop.y - 44, 28, 6);
+        ctx.fillStyle = cleansed ? '#34d399' : '#64748b';
+        ctx.fillRect(prop.x - 4, prop.y - 30, 8, 12);
+        if (cleansed) {
+          ctx.fillStyle = 'rgba(52, 211, 153, 0.24)';
+          ctx.beginPath();
+          ctx.arc(prop.x, prop.y - 24, 22, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (prop.kind === 'sealed_arch') {
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.arc(prop.x, prop.y - 16, 28, Math.PI, 0);
+        ctx.stroke();
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(prop.x - 31, prop.y - 16, 6, 16);
+        ctx.fillRect(prop.x + 25, prop.y - 16, 6, 16);
+        ctx.strokeStyle = 'rgba(125, 211, 252, 0.45)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(prop.x, prop.y - 16, 21, Math.PI, 0);
+        ctx.stroke();
+      } else if (prop.kind === 'portal') {
+        const isLocked =
+          (prop.id === 'village_north_gate_portal' && !state.villageNorthGateOpen) ||
+          (prop.id === 'forest_shortcut_portal' && !state.forestShortcutOpen);
+        ctx.fillStyle = '#27272a';
+        ctx.fillRect(prop.x - 24, prop.y - 68, 8, 68);
+        ctx.fillRect(prop.x + 16, prop.y - 68, 8, 68);
+        ctx.fillRect(prop.x - 26, prop.y - 72, 52, 8);
+        if (isLocked) {
+          ctx.fillStyle = '#52525b';
+          for (let bx = -12; bx <= 12; bx += 8) {
+            ctx.fillRect(prop.x + bx - 1.5, prop.y - 64, 3, 64);
+          }
+        } else {
+          const pulse = 0.55 + 0.3 * Math.sin(t * 3.6);
+          ctx.fillStyle = `rgba(45, 212, 191, ${0.28 * pulse})`;
+          ctx.fillRect(prop.x - 16, prop.y - 64, 32, 64);
+          ctx.fillStyle = `rgba(167, 243, 208, ${0.45 * pulse})`;
+          ctx.fillRect(prop.x - 7, prop.y - 58, 14, 58);
+        }
+      } else if (prop.kind === 'bark_wall') {
+        if (!state.secretBarkBroken) {
+          const h = 6 * 32;
+          ctx.fillStyle = '#291e16';
+          ctx.fillRect(prop.x - 16, prop.y - h, 32, h);
+          ctx.fillStyle = '#3f2e22';
+          ctx.fillRect(prop.x - 12, prop.y - h + 2, 24, h - 4);
+          const crackGlow = 0.55 + 0.35 * Math.sin(t * 4.5);
+          ctx.strokeStyle = `rgba(245, 158, 11, ${crackGlow})`;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(prop.x - 8, prop.y - h + 22);
+          ctx.lineTo(prop.x + 5, prop.y - h * 0.6);
+          ctx.lineTo(prop.x - 5, prop.y - h * 0.35);
+          ctx.lineTo(prop.x + 7, prop.y - 18);
+          ctx.stroke();
+        }
       }
     }
   }
 
   private drawPlayer(ctx: CanvasRenderingContext2D, p: PlayerSim, state: WorldRenderState): void {
     const char = state.character;
+
+    // Active Spirit Grapple silk tether beam
+    if (p.grappleTimer > 0) {
+      const gx = p.grappleTargetX + p.w * 0.5;
+      const gy = p.grappleTargetY + p.h * 0.5;
+      const px = p.x + p.w * 0.5;
+      const py = p.y + p.h * 0.45;
+      ctx.strokeStyle = 'rgba(45, 212, 191, 0.55)';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(gx, gy);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#e0f2fe';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(gx, gy);
+      ctx.stroke();
+    }
+
+    // Spirit Tether unlock arm binding reveal effect
+    if (state.tetherRevealTimer > 0) {
+      const px = p.x + p.w * 0.5;
+      const py = p.y + p.h * 0.48;
+      const r = 18 + Math.sin(state.time * 14) * 5;
+      ctx.strokeStyle = 'rgba(45, 212, 191, 0.85)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(px, py, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(px, py, r * 0.65, state.time * 6, state.time * 6 + Math.PI * 1.3);
+      ctx.stroke();
+    }
 
     for (const ghost of p.afterimages) {
       ctx.fillStyle = `rgba(251, 191, 36, ${ghost.alpha * 0.35})`;
@@ -999,7 +1599,8 @@ export class GameRenderer {
     ctx: CanvasRenderingContext2D,
     e: EnemySim,
     time: number,
-    isLocked: boolean
+    isLocked: boolean,
+    spareKeyLabel: string
   ): void {
     const cx = e.x + e.w * 0.5;
     const bottomY = e.y + e.h;
@@ -1222,15 +1823,155 @@ export class GameRenderer {
       ctx.fillRect(12, -52 + kneelDrop, 6, 46);
       ctx.fillStyle = '#fbbf24';
       ctx.fillRect(8, -14 + kneelDrop, 14, 4);
+    } else if (e.type === 'forest_stalker') {
+      const crouch = e.aiState === 'ambush_wait' ? 7 : 0;
+      ctx.fillStyle = flash ? '#ffffff' : '#1b2e26';
+      ctx.fillRect(-10, -32 + crouch, 20, 32 - crouch);
+      ctx.fillStyle = flash ? '#ffffff' : '#365314';
+      ctx.beginPath();
+      ctx.moveTo(-9, -30 + crouch);
+      ctx.lineTo(2, -41 + crouch);
+      ctx.lineTo(10, -29 + crouch);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#5eead4';
+      ctx.fillRect(4, -34 + crouch, 4, 3);
+      ctx.fillStyle = '#a3e635';
+      ctx.fillRect(9, -18 + crouch, 12, 3);
+    } else if (e.type === 'thorn_sentinel') {
+      ctx.fillStyle = flash ? '#ffffff' : '#1f2922';
+      ctx.fillRect(-14, -44, 28, 44);
+      ctx.fillStyle = flash ? '#ffffff' : '#365314';
+      ctx.fillRect(-10, -52, 20, 10);
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(3, -49, 5, 3);
+      if (e.aiState !== 'stunned') {
+        // Heavy bark-thorn tower shield with visible fracture cracks (shieldCracks 0..3)
+        ctx.fillStyle = flash ? '#ffffff' : '#4a3525';
+        ctx.fillRect(8, -46, 9, 42);
+        ctx.fillStyle = '#4d7c0f';
+        ctx.fillRect(10, -42, 4, 34);
+        if (e.shieldCracks > 0) {
+          ctx.strokeStyle = '#fef08a';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(9, -38);
+          ctx.lineTo(16, -30);
+          if (e.shieldCracks >= 2) {
+            ctx.moveTo(16, -26);
+            ctx.lineTo(9, -16);
+          }
+          if (e.shieldCracks >= 3) {
+            ctx.moveTo(9, -14);
+            ctx.lineTo(16, -7);
+          }
+          ctx.stroke();
+        }
+      }
+    } else if (e.type === 'sporecaster') {
+      ctx.fillStyle = flash ? '#ffffff' : '#143326';
+      ctx.fillRect(-10, -36, 20, 36);
+      ctx.fillStyle = flash ? '#ffffff' : '#22c55e';
+      ctx.beginPath();
+      ctx.arc(0, -36, 15, Math.PI, 0);
+      ctx.fill();
+      ctx.fillStyle = '#d9f99d';
+      ctx.fillRect(-6, -45, 4, 4);
+      ctx.fillRect(4, -42, 3, 3);
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(10, -42, 3, 40);
+      ctx.fillStyle = '#4ade80';
+      ctx.beginPath();
+      ctx.arc(11.5, -43, 5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (e.type === 'vine_wraith') {
+      const hover = Math.sin(time * 4.2 + e.x * 0.02) * 5;
+      ctx.globalAlpha *= 0.85;
+      ctx.fillStyle = flash ? '#ffffff' : '#134e4a';
+      ctx.beginPath();
+      ctx.moveTo(0, -46 + hover);
+      ctx.lineTo(13, -16 + hover);
+      ctx.lineTo(4, -4 + hover);
+      ctx.lineTo(-4, -8 + hover);
+      ctx.lineTo(-13, -16 + hover);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#99f6e4';
+      ctx.fillRect(-5, -34 + hover, 4, 3);
+      ctx.fillRect(3, -34 + hover, 4, 3);
+    } else if (e.type === 'root_horror') {
+      ctx.fillStyle = flash ? '#ffffff' : '#261c15';
+      ctx.fillRect(-17, -50, 34, 50);
+      ctx.fillStyle = '#3f2e21';
+      ctx.fillRect(-14, -58, 28, 12);
+      ctx.fillStyle = '#65a30d';
+      ctx.fillRect(-16, -68, 5, 12);
+      ctx.fillRect(11, -68, 5, 12);
+      // Exposed glowing Heart-Core weak point
+      if (e.weakPointExposedTimer > 0) {
+        const pulse = 0.7 + 0.3 * Math.sin(time * 16);
+        ctx.fillStyle = `rgba(45, 212, 191, ${pulse})`;
+        ctx.beginPath();
+        ctx.arc(2, -28, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(2, -28, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = '#84cc16';
+        ctx.fillRect(3, -53, 5, 3);
+      }
+    } else if (e.type === 'root_saint') {
+      const p2 = e.phase >= 2;
+      if (p2 && e.aiState !== 'kneeling') {
+        const aura = ctx.createRadialGradient(0, -34, 8, 0, -34, 66);
+        aura.addColorStop(0, 'rgba(16, 185, 129, 0.36)');
+        aura.addColorStop(1, 'rgba(16, 185, 129, 0)');
+        ctx.fillStyle = aura;
+        ctx.fillRect(-66, -100, 132, 132);
+      }
+      // Moss robes & ancient root mantle
+      ctx.fillStyle = flash ? '#ffffff' : p2 ? '#064e3b' : '#142923';
+      ctx.beginPath();
+      ctx.moveTo(-22, 0);
+      ctx.lineTo(-14, -56 + kneelDrop);
+      ctx.lineTo(14, -56 + kneelDrop);
+      ctx.lineTo(22, 0);
+      ctx.closePath();
+      ctx.fill();
+      // Heart-Root chest lantern
+      ctx.fillStyle =
+        e.weakPointExposedTimer > 0
+          ? '#fef08a'
+          : p2
+          ? '#34d399'
+          : '#2dd4bf';
+      ctx.beginPath();
+      ctx.arc(2, -32 + kneelDrop, e.weakPointExposedTimer > 0 ? 8 : 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      // Antler-Root crown
+      ctx.fillStyle = flash ? '#ffffff' : '#3f2e21';
+      ctx.fillRect(-9, -66 + kneelDrop, 18, 12);
+      ctx.fillStyle = p2 ? '#6ee7b7' : '#a3e635';
+      ctx.fillRect(-13, -78 + kneelDrop, 4, 14);
+      ctx.fillRect(9, -78 + kneelDrop, 4, 14);
+      ctx.fillRect(-4, -81 + kneelDrop, 8, 5);
+      // Root-Halberd
+      ctx.fillStyle = '#5c3a21';
+      ctx.fillRect(14, -58 + kneelDrop, 5, 56);
+      ctx.fillStyle = p2 ? '#34d399' : '#94a3b8';
+      ctx.fillRect(16, -60 + kneelDrop, 11, 16);
     }
 
     ctx.restore();
 
-    // Archer aim sight line telegraph
-    if (e.type === 'archer' && e.aiState === 'windup') {
+    // Archer / Sporecaster aim sight line telegraph
+    if ((e.type === 'archer' || e.type === 'sporecaster') && e.aiState === 'windup') {
       const ox = cx;
       const oy = e.y + 16;
-      ctx.strokeStyle = 'rgba(248, 113, 113, 0.65)';
+      ctx.strokeStyle =
+        e.type === 'sporecaster' ? 'rgba(74, 222, 128, 0.65)' : 'rgba(248, 113, 113, 0.65)';
       ctx.setLineDash([6, 4]);
       ctx.lineWidth = 1.5;
       ctx.beginPath();
@@ -1258,6 +1999,7 @@ export class GameRenderer {
       e.type !== 'boss' &&
       e.type !== 'warden' &&
       e.type !== 'captain' &&
+      e.type !== 'root_saint' &&
       e.type !== 'dummy' &&
       e.type !== 'construct' &&
       e.type !== 'target' &&
@@ -1267,7 +2009,7 @@ export class GameRenderer {
       ctx.fillStyle = '#7dd3fc';
       ctx.font = 'bold 10px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('SPARE [C]', cx, e.y - 18);
+      ctx.fillText(`SPARE [${spareKeyLabel}]`, cx, e.y - 18);
     }
 
     // Compact enemy HP bar (non-bosses)
@@ -1277,6 +2019,7 @@ export class GameRenderer {
       e.type !== 'boss' &&
       e.type !== 'warden' &&
       e.type !== 'captain' &&
+      e.type !== 'root_saint' &&
       e.hp < e.maxHp
     ) {
       const bw = 34;
@@ -1360,16 +2103,50 @@ export class GameRenderer {
     ctx: CanvasRenderingContext2D,
     w: number,
     h: number,
-    state: WorldRenderState
+    state: WorldRenderState,
+    roomId: string
   ): void {
-    ctx.fillStyle = '#d6d3d1';
-    for (const d of this.ambientDust) {
-      const sx = (((d.x - state.cameraX * 0.45 - state.time * d.speed) % w) + w) % w;
-      const sy = (((d.y + Math.sin(state.time + d.x) * 14) % h) + h) % h;
-      ctx.globalAlpha = d.alpha * 0.45;
-      ctx.fillRect(sx, sy, d.r, d.r);
+    const isForest = isForestRoomId(roomId);
+    if (isForest) {
+      for (const m of this.forestMotes) {
+        const sx = (((m.x - state.cameraX * 0.38 - state.time * m.speed * (m.kind === 'leaf' ? 1.2 : 0.5)) % w) + w) % w;
+        const sy =
+          m.kind === 'leaf'
+            ? (((m.y + state.time * m.speed * 0.65) % h) + h) % h
+            : (((m.y + Math.sin(state.time * 1.6 + m.phase) * 18) % h) + h) % h;
+        if (m.kind === 'firefly') {
+          const glow = 0.35 + 0.55 * Math.sin(state.time * 4 + m.phase);
+          ctx.globalAlpha = Math.max(0.1, glow);
+          ctx.fillStyle = state.heartRootChoice === 'purified' ? '#fde68a' : '#a7f3d0';
+          ctx.beginPath();
+          ctx.arc(sx, sy, m.r, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (m.kind === 'leaf') {
+          ctx.globalAlpha = 0.45;
+          ctx.fillStyle = state.heartRootChoice === 'claimed' ? '#7c3aed' : '#4ade80';
+          ctx.fillRect(sx, sy, m.r + 1.5, m.r * 0.6);
+        } else {
+          ctx.globalAlpha = 0.35;
+          ctx.fillStyle =
+            state.heartRootChoice === 'purified'
+              ? '#fef3c7'
+              : state.heartRootChoice === 'claimed'
+              ? '#c084fc'
+              : '#7dd3fc';
+          ctx.fillRect(sx, sy, m.r, m.r);
+        }
+      }
+      ctx.globalAlpha = 1;
+    } else {
+      ctx.fillStyle = '#d6d3d1';
+      for (const d of this.ambientDust) {
+        const sx = (((d.x - state.cameraX * 0.45 - state.time * d.speed) % w) + w) % w;
+        const sy = (((d.y + Math.sin(state.time + d.x) * 14) % h) + h) % h;
+        ctx.globalAlpha = d.alpha * 0.45;
+        ctx.fillRect(sx, sy, d.r, d.r);
+      }
+      ctx.globalAlpha = 1;
     }
-    ctx.globalAlpha = 1;
 
     if (state.cinematicProgress < 1) {
       const fade = Math.max(0, 1 - state.cinematicProgress) * 0.72;
@@ -1405,7 +2182,12 @@ export class GameRenderer {
 
     ctx.fillStyle = '#090b12';
     ctx.fillRect(bx, by, boxW, boxH);
-    ctx.strokeStyle = sr.context === 'vaelkor_p3' ? '#f59e0b' : '#38bdf8';
+    ctx.strokeStyle =
+      sr.context === 'vaelkor_p3'
+        ? '#f59e0b'
+        : sr.context === 'heart_root_drill' || sr.context === 'sanctum_prelude'
+        ? '#34d399'
+        : '#38bdf8';
     ctx.lineWidth = 3;
     ctx.strokeRect(bx, by, boxW, boxH);
 
@@ -1464,6 +2246,13 @@ export class GameRenderer {
       ctx.beginPath();
       ctx.arc(sx, sy, 3.2, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    if (sr.subtitle) {
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(sr.subtitle, cx, by + boxH + 18);
     }
   }
 }

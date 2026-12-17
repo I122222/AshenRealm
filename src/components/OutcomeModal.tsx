@@ -1,14 +1,20 @@
 import React from 'react';
-import { RotateCcw, Skull, Trophy } from 'lucide-react';
+import { ArrowRight, RotateCcw, Skull, Trophy } from 'lucide-react';
 import type { RunSummaryStats } from '../game/types';
 
 interface OutcomeModalProps {
   summary: RunSummaryStats;
   onPrimary: () => void;
+  onContinueToForest?: () => void;
   onTitle: () => void;
 }
 
-export const OutcomeModal: React.FC<OutcomeModalProps> = ({ summary, onPrimary, onTitle }) => {
+export const OutcomeModal: React.FC<OutcomeModalProps> = ({
+  summary,
+  onPrimary,
+  onContinueToForest,
+  onTitle,
+}) => {
   const isVictory = summary.outcome === 'victory';
 
   return (
@@ -71,15 +77,31 @@ export const OutcomeModal: React.FC<OutcomeModalProps> = ({ summary, onPrimary, 
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+        <div className="flex flex-col sm:flex-row flex-wrap items-center justify-center gap-3">
+          {isVictory && onContinueToForest && (
+            <button
+              type="button"
+              data-start="true"
+              onClick={onContinueToForest}
+              className="flex w-full sm:w-auto items-center justify-center gap-2 rounded border border-emerald-500/80 bg-emerald-700 px-6 py-2.5 text-sm font-semibold text-stone-50 hover:bg-emerald-600 cursor-pointer"
+            >
+              <span>Continue to Whispering Forest</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+
           <button
             type="button"
-            data-start="true"
+            data-start={!isVictory ? 'true' : undefined}
             onClick={onPrimary}
-            className="flex w-full sm:w-auto items-center justify-center gap-2 rounded border border-amber-500/80 bg-amber-700 px-6 py-2.5 text-sm font-semibold text-stone-50 hover:bg-amber-600 cursor-pointer"
+            className={`flex w-full sm:w-auto items-center justify-center gap-2 rounded border px-5 py-2.5 text-sm font-semibold cursor-pointer ${
+              isVictory
+                ? 'border-amber-600/70 bg-amber-950/60 text-amber-200 hover:bg-amber-900/70'
+                : 'border-amber-500/80 bg-amber-700 text-stone-50 hover:bg-amber-600'
+            }`}
           >
             <RotateCcw className="h-4 w-4" aria-hidden="true" />
-            <span>{isVictory ? 'Play Again' : 'Respawn at Shrine'}</span>
+            <span>{isVictory ? 'New Run' : 'Respawn at Shrine'}</span>
           </button>
 
           <button

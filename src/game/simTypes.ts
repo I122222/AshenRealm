@@ -3,6 +3,7 @@ import type {
   DroppedShardsState,
   EnemyAIState,
   EnemyType,
+  HeartRootChoice,
   QteKind,
   StatusEffectState,
   TileMapData,
@@ -29,6 +30,14 @@ export interface PlayerSim {
   dashDir: 1 | -1;
   iframeTimer: number;
 
+  // Grapple traversal state
+  grappleTimer: number;
+  grappleCooldownTimer: number;
+  grappleTargetX: number;
+  grappleTargetY: number;
+  grappleStartX: number;
+  grappleStartY: number;
+
   // Combat & Soulslike stamina state
   hp: number;
   maxHp: number;
@@ -42,6 +51,7 @@ export interface PlayerSim {
   isGuarding: boolean;
   isSprinting: boolean;
   holdParryTime: number;
+  poisonBuildup: number; // 0..100
 
   attackTimer: number;
   attackDuration: number;
@@ -96,10 +106,17 @@ export interface EnemySim {
     | 'nova'
     | 'plunge'
     | 'grab'
-    | 'cleave';
+    | 'cleave'
+    | 'spore'
+    | 'phase_dart'
+    | 'root_spear'
+    | 'vine_sweep';
   parryable: boolean;
   hasHitPlayerThisSwing: boolean;
   shieldedFront: boolean;
+  shieldCracks: number; // 0..3 visual cracks on Thorn Sentinel / shielded foes
+  poiseHits: number;
+  weakPointExposedTimer: number;
   phase: 1 | 2 | 3;
   hitFlashTimer: number;
   koTimer: number;
@@ -123,6 +140,7 @@ export interface ProjectileSim {
   color: string;
   burnDuration: number;
   pierce: boolean;
+  poisonAmount?: number;
 }
 
 export interface HazardWaveSim {
@@ -137,17 +155,38 @@ export interface HazardWaveSim {
   maxLife: number;
   color: string;
   fromPlayer: boolean;
+  poisonAmount?: number;
 }
 
 export interface CryptTrapSim {
   id: string;
-  kind: 'ember_jet' | 'wall_dart';
+  kind: 'ember_jet' | 'wall_dart' | 'falling_branch' | 'hidden_spike' | 'poison_cloud';
   x: number;
   y: number;
   dir: -1 | 1;
   period: number;
   timer: number;
   activeFlashTimer: number;
+  w?: number;
+  triggered?: boolean;
+}
+
+export interface CrumblePlatformSim {
+  id: string;
+  x: number; // pixel x
+  y: number; // pixel y
+  w: number;
+  h: number;
+  state: 'intact' | 'shaking' | 'fallen';
+  timer: number;
+}
+
+export interface GrappleTargetSim {
+  id: string;
+  x: number;
+  y: number;
+  kind: 'anchor' | 'switch' | 'enemy';
+  label: string;
 }
 
 export interface ActiveQteSim {
@@ -177,8 +216,9 @@ export interface SpiritBulletSim {
 
 export interface SpiritRealmSim {
   active: boolean;
-  context: 'vaelkor_p3' | 'chapel_trial';
+  context: 'vaelkor_p3' | 'chapel_trial' | 'sanctum_prelude' | 'heart_root_drill';
   title: string;
+  subtitle?: string;
   soulX: number; // -1..1
   soulY: number; // -1..1
   soulHp: number;
@@ -227,6 +267,7 @@ export interface WorldRenderState {
   projectiles: ProjectileSim[];
   waves: HazardWaveSim[];
   cryptTraps: CryptTrapSim[];
+  crumblePlatforms: CrumblePlatformSim[];
   particles: ParticleSlot[];
   floatingNumbers: FloatingNumber[];
   cameraX: number;
@@ -237,19 +278,31 @@ export interface WorldRenderState {
   shortcutOpen: boolean;
   awakeningGateOpen: boolean;
   tunnelWallBroken: boolean;
+  secretBarkBroken: boolean;
   hasCryptKey: boolean;
   cryptPuzzleSolved: boolean;
   sanctumGateOpen: boolean;
+  villageNorthGateOpen: boolean;
+  forestShortcutOpen: boolean;
+  hasSpiritGrapple: boolean;
+  heartRootChoice: HeartRootChoice;
   cryptRunesLit: Set<string>;
   litBraziers: Set<string>;
+  cleansedTotems: Set<string>;
+  collectedGlowcaps: Set<string>;
+  usedAntidoteCaches: Set<string>;
   droppedShards: DroppedShardsState | null;
   collectedItemIds: Set<string>;
   lockOnTargetId: string | null;
+  grappleTarget: GrappleTargetSim | null;
   bossArenaActive: boolean;
   closedTutorialBarrierCols: number[];
   highlightedPropId: string | null;
   crackedStoneBroken: boolean;
   collapsingDoorDrop: number; // 0..1
   cinematicProgress: number; // 0..1 (< 1 means intro active)
+  tetherRevealTimer: number; // > 0 shows spirit tether binding visual on player arm
+  grappleKeyLabel: string;
+  antidoteKeyLabel: string;
   spiritRealm: SpiritRealmSim | null;
 }

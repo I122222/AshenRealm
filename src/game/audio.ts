@@ -1,4 +1,11 @@
-type MusicIntensity = 'ambient' | 'combat' | 'boss' | 'silent';
+type MusicIntensity =
+  | 'ambient'
+  | 'combat'
+  | 'boss'
+  | 'forest_ambient'
+  | 'forest_combat'
+  | 'saint_boss'
+  | 'silent';
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -84,8 +91,25 @@ class SoundEngine {
       this.droneSubOsc.start();
     }
 
+    const isForest = mode === 'forest_ambient' || mode === 'forest_combat' || mode === 'saint_boss';
+    if (this.droneOsc && this.droneSubOsc) {
+      this.droneOsc.frequency.setTargetAtTime(isForest ? 73.42 : 55, ctx.currentTime, 0.45);
+      this.droneSubOsc.frequency.setTargetAtTime(isForest ? 110 : 82.41, ctx.currentTime, 0.45);
+    }
+
     if (this.droneFilter) {
-      const targetFreq = mode === 'boss' ? 520 : mode === 'combat' ? 380 : 220;
+      const targetFreq =
+        mode === 'boss'
+          ? 520
+          : mode === 'saint_boss'
+          ? 460
+          : mode === 'combat'
+          ? 380
+          : mode === 'forest_combat'
+          ? 350
+          : mode === 'forest_ambient'
+          ? 260
+          : 220;
       this.droneFilter.frequency.setTargetAtTime(targetFreq, ctx.currentTime, 0.35);
     }
 
@@ -126,6 +150,8 @@ class SoundEngine {
     const now = this.ctx.currentTime;
     const scaleAmbient = [220, 261.63, 293.66, 329.63, 392.0, 440]; // A minor pentatonic
     const scaleBoss = [110, 116.54, 146.83, 164.81, 196.0, 220]; // Phrygian dark boss pulse
+    const scaleForest = [293.66, 349.23, 440.0, 493.88, 587.33, 659.25]; // D Dorian mist
+    const scaleSaint = [146.83, 155.56, 174.61, 220.0, 233.08, 293.66]; // Deep Rootbound Saint
     this.stepIdx = (this.stepIdx + 1) % 16;
 
     if (this.intensity === 'boss') {
@@ -134,10 +160,26 @@ class SoundEngine {
       if (this.stepIdx % 2 === 0) {
         this.playTone(55, 0.18, 'triangle', 0.22, this.musicGain, 180);
       }
+    } else if (this.intensity === 'saint_boss') {
+      const freq = scaleSaint[(this.stepIdx * 2) % scaleSaint.length];
+      this.playTone(freq, 0.36, 'triangle', 0.14, this.musicGain, 540);
+      if (this.stepIdx % 2 === 0) {
+        this.playTone(73.42, 0.25, 'sawtooth', 0.16, this.musicGain, 220);
+      }
     } else if (this.intensity === 'combat') {
       if (this.stepIdx % 2 === 0) {
         const freq = scaleAmbient[(this.stepIdx * 3) % scaleAmbient.length];
         this.playTone(freq * 0.5, 0.35, 'triangle', 0.1, this.musicGain, 600);
+      }
+    } else if (this.intensity === 'forest_combat') {
+      if (this.stepIdx % 2 === 0) {
+        const freq = scaleForest[(this.stepIdx * 3) % scaleForest.length];
+        this.playTone(freq * 0.5, 0.42, 'triangle', 0.1, this.musicGain, 760);
+      }
+    } else if (this.intensity === 'forest_ambient') {
+      if (this.stepIdx % 3 === 0) {
+        const freq = scaleForest[this.stepIdx % scaleForest.length];
+        this.playTone(freq, 1.5, 'sine', 0.075, this.musicGain, 1100);
       }
     } else {
       if (this.stepIdx % 4 === 0) {
@@ -265,6 +307,21 @@ class SoundEngine {
     notes.forEach((n, idx) => {
       setTimeout(() => this.playTone(n, 0.5, 'sawtooth', 0.15, null, 700), idx * 160);
     });
+  }
+
+  playGrapple(): void {
+    this.playTone(this.jitter(520), 0.16, 'sine', 0.18, null, 2800, 960);
+    this.playTone(this.jitter(310), 0.14, 'triangle', 0.12, null, 1800, 720);
+  }
+
+  playAntidote(): void {
+    this.playTone(480, 0.18, 'sine', 0.16, null, 2600, 740);
+    setTimeout(() => this.playTone(720, 0.24, 'triangle', 0.13, null, 3000, 1080), 65);
+  }
+
+  playShieldCrack(): void {
+    this.playTone(this.jitter(380), 0.15, 'square', 0.22, null, 1400, 140);
+    this.playTone(this.jitter(190), 0.2, 'sawtooth', 0.18, null, 950, 90);
   }
 }
 

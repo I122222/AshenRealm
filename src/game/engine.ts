@@ -13,7 +13,10 @@ import {
   AWAKENING_LEVER_GATE_COL,
   CRYPT_GATE_COL,
   CRYPT_PUZZLE_GATE_COL,
+  SAINT_ARENA_GATE_COL,
+  SANCTUM_EAST_GATE_COL,
   SANCTUM_GATE_COL,
+  SECRET_BARK_WALL_COL,
   SHORTCUT_GATE_COL,
   SHRINE_LOCATIONS,
   TUNNEL_SECRET_WALL_COL,
@@ -22,11 +25,14 @@ import {
   WORLD_WIDTH_TILES,
   buildAshenVillageMap,
   getRoomAtTile,
+  isForestRoom,
   type WorldProp,
 } from './levelData';
 import { GameRenderer } from './renderer';
 import {
   applyBossMercyOutcome,
+  applyPoisonExposure,
+  applyShieldImpact,
   areAllTutorialMenusVisited,
   calculateAttackDamage,
   calculateDeathAshShardDrop,
@@ -38,23 +44,31 @@ import {
   countTutorialMenusVisited,
   createFreshSaveData,
   evaluateQteSuccess,
+  formatKeyLabel,
+  getEffectiveFlaskHeal,
   getLevelUpCost,
   getMainObjective,
   getVendorUpgradeCost,
+  isLowHpMercyThreshold,
   isTutorialStepAtOrPast,
   parseProfileMeta,
   parseSaveData,
+  recordBestiaryResolution,
+  recordBestiarySighting,
   recoverDroppedAshShards,
   resolveTileCollision,
+  selectBestGrappleTarget,
   serializeProfileMeta,
   serializeSaveData,
   tickStatusEffects,
 } from './rules';
 import type {
   ActiveQteSim,
+  CrumblePlatformSim,
   CryptTrapSim,
   EnemySim,
   FloatingNumber,
+  GrappleTargetSim,
   ParticleSlot,
   PlayerSim,
   ProjectileSim,
@@ -73,6 +87,7 @@ import type {
   HudSnapshot,
   MercyChoiceHudInfo,
   MinimapEntity,
+  OutcomeSceneBanner,
   ProfileMeta,
   RunSummaryStats,
   SaveDataV1,
@@ -88,7 +103,7 @@ export interface EngineCallbacks {
   onDialogue: (dialogue: DialoguePayload) => void;
   onRunSummary: (summary: RunSummaryStats) => void;
   onSaveChanged: (save: SaveDataV1) => void;
-  onOpenMenuTab?: (tab: 'inventory' | 'map') => void;
+  onOpenMenuTab?: (tab: 'inventory' | 'map' | 'abilities' | 'bestiary') => void;
   onOpenVendor?: (vendor: 'blacksmith' | 'herbalist') => void;
 }
 
@@ -154,20 +169,30 @@ export class AshenEngine {
   private wallContactDir: -1 | 0 | 1 = 0;
   private wallCoyoteTimer = 0;
 
-  // Encounter / QTE / Spirit Realm / Mercy state
+  // Encounter / QTE / Spirit Realm / Mercy / Phase 2 state
   private bossArenaActive = false;
   private captainArenaActive = false;
+  private saintArenaActive = false;
   private bossBannerTimer = 0;
   private bossBanner: { name: string; subtitle: string } | null = null;
   private toastMessage: string | null = null;
   private toastTimer = 0;
   private pendingDeathTimer = 0;
   private pendingVictoryTimer = 0;
+  private resolveExpandedTimer = 0;
+  private lastResolveDelta = 0;
+  private outcomeScene: OutcomeSceneBanner | null = null;
+  private outcomeSceneTimer = 0;
+  private tetherRevealTimer = 0;
+  private crumblePlatforms: CrumblePlatformSim[] = [];
+  private activeGrappleTarget: GrappleTargetSim | null = null;
+  private usedAntidoteCaches = new Set<string>();
+  private saintSummonedWraith = false;
   private activeQte: ActiveQteSim | null = null;
   private spiritRealm: SpiritRealmSim | null = null;
   private activeMercy: {
     enemyId: string;
-    bossKey: 'captain' | 'warden' | 'vaelkor';
+    bossKey: 'captain' | 'warden' | 'vaelkor' | 'saint' | 'practice';
     info: MercyChoiceHudInfo;
   } | null = null;
 
@@ -214,7 +239,9 @@ export class AshenEngine {
     this.tutorialSkipSpawn = built.tutorialSkipSpawn;
     this.shrinePos = built.shrinePos;
     this.awakeningShrinePos = built.awakeningShrinePos;
+    this.applySavedBrokenWallsToMap();
     this.initCryptTraps();
+    this.initCrumblePlatforms();
 
     for (let i = 0; i < 420; i++) {
       this.particles.push({
@@ -280,12 +307,41 @@ export class AshenEngine {
     this.spawnWorldEnemies(false);
   }
 
+  private applySavedBrokenWallsToMap(): void {
+    if (this.save.tunnelWallBroken) {
+      for (let ty = 27; ty <= 30; ty++) {
+        this.map.tiles[ty * this.map.width + TUNNEL_SECRET_WALL_COL] = 0;
+      }
+    }
+    if (this.save.secretBarkBroken) {
+      for (let ty = 16; ty <= 21; ty++) {
+        this.map.tiles[ty * this.map.width + SECRET_BARK_WALL_COL] = 0;
+      }
+    }
+  }
+
   private initCryptTraps(): void {
     const ts = this.map.tileSize;
     this.cryptTraps = [
       { id: 'trap_1', kind: 'ember_jet', x: 472 * ts, y: 23 * ts, dir: 1, period: 3.1, timer: 0.5, activeFlashTimer: 0 },
       { id: 'trap_2', kind: 'wall_dart', x: 486 * ts, y: 20 * ts, dir: 1, period: 2.8, timer: 1.4, activeFlashTimer: 0 },
       { id: 'trap_3', kind: 'ember_jet', x: 499 * ts, y: 23 * ts, dir: -1, period: 3.3, timer: 2.1, activeFlashTimer: 0 },
+      { id: 'forest_branch_1', kind: 'falling_branch', x: 673 * ts, y: 10 * ts, dir: 1, period: 4.5, timer: 0, activeFlashTimer: 0, w: 34 },
+      { id: 'forest_branch_2', kind: 'falling_branch', x: 720 * ts, y: 11 * ts, dir: 1, period: 4.5, timer: 0, activeFlashTimer: 0, w: 34 },
+      { id: 'forest_branch_3', kind: 'falling_branch', x: 793 * ts, y: 11 * ts, dir: 1, period: 4.5, timer: 0, activeFlashTimer: 0, w: 34 },
+      { id: 'forest_spike_1', kind: 'hidden_spike', x: 798 * ts, y: 22 * ts, dir: 1, period: 2.6, timer: 0.8, activeFlashTimer: 0, w: 28 },
+      { id: 'forest_spike_2', kind: 'hidden_spike', x: 810 * ts, y: 22 * ts, dir: 1, period: 2.9, timer: 1.9, activeFlashTimer: 0, w: 28 },
+      { id: 'forest_cloud_1', kind: 'poison_cloud', x: 762 * ts, y: 22 * ts, dir: -1, period: 3.4, timer: 1.2, activeFlashTimer: 0, w: 32 },
+    ];
+  }
+
+  private initCrumblePlatforms(): void {
+    const ts = this.map.tileSize;
+    this.crumblePlatforms = [
+      { id: 'crumble_1', x: 666 * ts, y: 18 * ts, w: 3 * ts, h: 12, state: 'intact', timer: 0 },
+      { id: 'crumble_2', x: 678 * ts, y: 15 * ts, w: 3 * ts, h: 12, state: 'intact', timer: 0 },
+      { id: 'crumble_3', x: 797 * ts, y: 16 * ts, w: 3 * ts, h: 12, state: 'intact', timer: 0 },
+      { id: 'crumble_4', x: 952 * ts, y: 19 * ts, w: 3 * ts, h: 12, state: 'intact', timer: 0 },
     ];
   }
 
@@ -322,6 +378,12 @@ export class AshenEngine {
       dashCooldownTimer: 0,
       dashDir: 1,
       iframeTimer: 0,
+      grappleTimer: 0,
+      grappleCooldownTimer: 0,
+      grappleTargetX: 0,
+      grappleTargetY: 0,
+      grappleStartX: 0,
+      grappleStartY: 0,
       hp: this.stats.maxHp,
       maxHp: this.stats.maxHp,
       ghostHp: this.stats.maxHp,
@@ -334,6 +396,7 @@ export class AshenEngine {
       isGuarding: false,
       isSprinting: false,
       holdParryTime: 0,
+      poisonBuildup: 0,
       attackTimer: 0,
       attackDuration: 0,
       attackKind: 'none',
@@ -353,6 +416,26 @@ export class AshenEngine {
       afterimages: [],
       statuses: [],
     };
+  }
+
+  private adjustResolve(delta: number): void {
+    if (delta === 0) return;
+    const prev = this.save.resolve;
+    this.save.resolve = clamp(this.save.resolve + delta, 0, 100);
+    if (this.save.resolve !== prev) {
+      this.lastResolveDelta = delta;
+      this.resolveExpandedTimer = 3.0;
+    }
+  }
+
+  private triggerOutcomeScene(
+    title: string,
+    line: string,
+    tone: OutcomeSceneBanner['tone'],
+    duration = 2.8
+  ): void {
+    this.outcomeScene = { title, line, tone };
+    this.outcomeSceneTimer = duration;
   }
 
   mount(canvas: HTMLCanvasElement): void {
@@ -686,6 +769,13 @@ export class AshenEngine {
     this.save.settings = preservedSettings;
     this.stats = this.recomputeStats();
 
+    const built = buildAshenVillageMap();
+    this.map = built.map;
+    this.props = built.props;
+    this.initCryptTraps();
+    this.initCrumblePlatforms();
+    this.usedAntidoteCaches.clear();
+
     const skipNow = this.save.tutorialCompleted;
     const spawn = skipNow ? this.tutorialSkipSpawn : this.playerSpawn;
     this.player = this.createPlayerAt(spawn.x, spawn.y);
@@ -707,9 +797,17 @@ export class AshenEngine {
     this.damageTaken = 0;
     this.bossArenaActive = false;
     this.captainArenaActive = false;
+    this.saintArenaActive = false;
+    this.saintSummonedWraith = false;
     this.bossBanner = null;
     this.pendingDeathTimer = 0;
     this.pendingVictoryTimer = 0;
+    this.resolveExpandedTimer = 0;
+    this.lastResolveDelta = 0;
+    this.outcomeScene = null;
+    this.outcomeSceneTimer = 0;
+    this.tetherRevealTimer = 0;
+    this.activeGrappleTarget = null;
     this.activeQte = null;
     this.spiritRealm = null;
     this.activeMercy = null;
@@ -726,6 +824,13 @@ export class AshenEngine {
     const loaded = parseSaveData(window.localStorage.getItem(SAVE_STORAGE_KEY));
     if (loaded) this.save = loaded;
     this.stats = this.recomputeStats();
+    const built = buildAshenVillageMap();
+    this.map = built.map;
+    this.props = built.props;
+    this.applySavedBrokenWallsToMap();
+    this.initCryptTraps();
+    this.initCrumblePlatforms();
+
     const shrineLoc = SHRINE_LOCATIONS.find((s) => s.id === this.save.lastShrineId);
     let spawnX = this.playerSpawn.x;
     let spawnY = this.playerSpawn.y;
@@ -752,9 +857,14 @@ export class AshenEngine {
     this.player = this.createPlayerAt(spawnX, spawnY);
     this.bossArenaActive = false;
     this.captainArenaActive = false;
+    this.saintArenaActive = false;
+    this.saintSummonedWraith = false;
     this.bossBanner = null;
     this.pendingDeathTimer = 0;
     this.pendingVictoryTimer = 0;
+    this.outcomeScene = null;
+    this.outcomeSceneTimer = 0;
+    this.tetherRevealTimer = 0;
     this.activeQte = null;
     this.spiritRealm = null;
     this.activeMercy = null;
@@ -789,6 +899,10 @@ export class AshenEngine {
     this.player = this.createPlayerAt(sx, sy);
     this.bossArenaActive = false;
     this.captainArenaActive = false;
+    this.saintArenaActive = false;
+    this.saintSummonedWraith = false;
+    this.initCrumblePlatforms();
+    this.usedAntidoteCaches.clear();
     this.bossBanner = null;
     this.pendingDeathTimer = 0;
     this.pendingVictoryTimer = 0;
@@ -818,6 +932,11 @@ export class AshenEngine {
     this.player.maxFlasks = this.stats.maxFlasks;
     this.player.flasks = this.stats.maxFlasks;
     this.player.statuses = [];
+    this.player.poisonBuildup = 0;
+    this.usedAntidoteCaches.clear();
+    this.initCrumblePlatforms();
+    this.saintArenaActive = false;
+    this.saintSummonedWraith = false;
     this.spawnWorldEnemies(true);
     if (shrineId === 'awakening_shrine_prop' && this.save.tutorialStep === 'save_shrine') {
       this.advanceTutorialTo('pull_lever', 'Awakening Save Shrine Kindled');
@@ -839,6 +958,9 @@ export class AshenEngine {
     this.player.vy = 0;
     this.bossArenaActive = false;
     this.captainArenaActive = false;
+    this.saintArenaActive = false;
+    this.saintSummonedWraith = false;
+    this.initCrumblePlatforms();
     this.clearPools();
     this.spawnWorldEnemies(true);
     this.snapCameraToPlayer();
@@ -891,6 +1013,7 @@ export class AshenEngine {
     | 'flaskPotency'
     | 'flaskCapacity'
     | 'tonicBrew'
+    | 'antidoteDraught'
     | 'buySunforged'
     | 'buyForgeguard'
   ): boolean {
@@ -911,6 +1034,17 @@ export class AshenEngine {
       this.save.ashShards -= VENDOR_COSTS.tonicBrew;
       this.save.tonicCharges += 1;
       soundEngine.playHeal();
+    } else if (action === 'antidoteDraught') {
+      if (
+        !this.save.miraAntidoteUnlocked ||
+        this.save.ashShards < VENDOR_COSTS.antidoteDraught ||
+        this.save.antidoteCharges >= 4
+      ) {
+        return false;
+      }
+      this.save.ashShards -= VENDOR_COSTS.antidoteDraught;
+      this.save.antidoteCharges += 1;
+      soundEngine.playAntidote();
     } else if (action === 'buySunforged') {
       if (!this.save.hasVillageSeal || this.save.unlockedItemIds.includes('sunforged_claymore') || this.save.ashShards < VENDOR_COSTS.sunforgedClaymore) return false;
       this.save.ashShards -= VENDOR_COSTS.sunforgedClaymore;
@@ -941,6 +1075,7 @@ export class AshenEngine {
     p.hp = Math.min(p.maxHp, p.hp + 45);
     p.stamina = p.maxStamina;
     p.statuses = [];
+    p.poisonBuildup = 0;
     p.healFlashTimer = 0.4;
     soundEngine.playHeal();
     this.spawnBurst(p.x + p.w * 0.5, p.y + p.h * 0.5, 16, '#38bdf8', 150, -60);
@@ -948,6 +1083,107 @@ export class AshenEngine {
     this.persistSave();
     this.callbacks.onSaveChanged({ ...this.save });
     this.pushHud(true);
+  }
+
+  useAntidote(): boolean {
+    if (this.screen !== 'playing' || this.save.antidoteCharges <= 0) return false;
+    const p = this.player;
+    const isPoisoned = p.statuses.some((s) => s.type === 'poison');
+    if (!isPoisoned && p.poisonBuildup <= 0) return false;
+    this.save.antidoteCharges -= 1;
+    p.statuses = p.statuses.filter((s) => s.type !== 'poison');
+    p.poisonBuildup = 0;
+    p.healFlashTimer = 0.35;
+    soundEngine.playAntidote();
+    this.spawnBurst(p.x + p.w * 0.5, p.y + p.h * 0.5, 18, '#4ade80', 160, -65);
+    this.spawnFloatNumber(p.x + p.w * 0.5, p.y - 14, 'POISON PURGED', '#4ade80', 1.1);
+    this.showToast('Antidote Draught Purged Poison');
+    this.persistSave();
+    this.callbacks.onSaveChanged({ ...this.save });
+    this.pushHud(true);
+    return true;
+  }
+
+  useGrapple(): boolean {
+    if (
+      this.screen !== 'playing' ||
+      !this.save.hasSpiritGrapple ||
+      this.activeQte ||
+      this.activeMercy ||
+      this.spiritRealm
+    ) {
+      return false;
+    }
+    const p = this.player;
+    if (p.grappleCooldownTimer > 0 || p.grappleTimer > 0 || p.stamina < 10) return false;
+    const target = this.activeGrappleTarget ?? this.computeActiveGrappleTarget();
+    if (!target) return false;
+
+    p.stamina -= 10;
+    p.staminaRegenDelayTimer = 0.35;
+    p.grappleCooldownTimer = this.stats.grappleCooldown;
+    soundEngine.playGrapple();
+
+    if (target.kind === 'enemy') {
+      const enemy = this.enemies.find((e) => e.id === target.id);
+      if (enemy) {
+        const isHeavy =
+          enemy.type === 'shieldbearer' ||
+          enemy.type === 'thorn_sentinel' ||
+          enemy.type === 'elite' ||
+          enemy.type === 'root_horror' ||
+          enemy.type === 'captain' ||
+          enemy.type === 'warden' ||
+          enemy.type === 'boss' ||
+          enemy.type === 'root_saint';
+        if (!isHeavy) {
+          // Yank lighter foe toward player and stun briefly
+          const pullDir = Math.sign(p.x - enemy.x) || -p.facing;
+          enemy.vx = pullDir * 340;
+          enemy.vy = -120;
+          enemy.aiState = 'stunned';
+          enemy.stateTimer = 0.75;
+          this.spawnBurst(enemy.x + enemy.w * 0.5, enemy.y + enemy.h * 0.5, 14, '#5eead4', 180, -40);
+          this.spawnFloatNumber(enemy.x + enemy.w * 0.5, enemy.y - 12, 'YANKED!', '#5eead4', 1.0);
+          return true;
+        }
+      }
+    }
+
+    // Zip player smoothly toward Spirit Anchor / heavy target
+    p.grappleStartX = p.x;
+    p.grappleStartY = p.y;
+    p.grappleTargetX = target.x - p.w * 0.5;
+    p.grappleTargetY = target.y - p.h * 0.5;
+    p.grappleTimer = 0.24;
+    p.vx = 0;
+    p.vy = 0;
+    p.dashTimer = 0;
+    p.doubleJumpUsed = false;
+    p.iframeTimer = Math.max(p.iframeTimer, 0.34);
+    p.facing = target.x >= p.x + p.w * 0.5 ? 1 : -1;
+    this.spawnBurst(target.x, target.y, 16, '#5eead4', 180, -30);
+    return true;
+  }
+
+  continueFromVaelkorVictory(): void {
+    const ts = this.map.tileSize;
+    this.save.villageNorthGateOpen = true;
+    this.save.miraAntidoteUnlocked = true;
+    if (this.save.mainStage === 'complete' || this.save.mainStage === 'enter_sanctum') {
+      this.save.mainStage = 'return_village_forest';
+    }
+    this.player.x = 612 * ts;
+    this.player.y = 24 * ts - 44;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.player.facing = 1;
+    this.bossArenaActive = false;
+    this.snapCameraToPlayer();
+    this.persistSave();
+    this.callbacks.onSaveChanged({ ...this.save });
+    this.setScreen('playing');
+    this.showToast('Eastern Sanctum Gate Open · Cross Sanctum Threshold');
   }
 
   equipItem(itemId: string): void {
@@ -1015,7 +1251,7 @@ export class AshenEngine {
       this.save.villageChoice = 'evacuate';
       this.save.sanctumGateOpen = true;
       this.save.mainStage = 'enter_sanctum';
-      this.save.resolve = clamp(this.save.resolve + 12, 0, 100);
+      this.adjustResolve(12);
       this.save.ashShards += 120;
       this.persistSave();
       this.callbacks.onSaveChanged({ ...this.save });
@@ -1041,11 +1277,11 @@ export class AshenEngine {
       if (!this.save.rescuedVillagers.includes('bran')) {
         this.save.rescuedVillagers.push('bran');
         if (actionId === 'rescue_bran_kind') {
-          this.save.resolve = clamp(this.save.resolve + 6, 0, 100);
+          this.adjustResolve(6);
           this.save.ashShards += 75;
           this.showToast('Rescued Bran (+6 Resolve, +75 Ash Shards)');
         } else {
-          this.save.resolve = clamp(this.save.resolve - 5, 0, 100);
+          this.adjustResolve(-5);
           this.save.ashShards += 140;
           this.showToast('Took Salvage Fee (-5 Resolve, +140 Ash Shards)');
         }
@@ -1057,11 +1293,11 @@ export class AshenEngine {
       if (!this.save.rescuedVillagers.includes('lyra')) {
         this.save.rescuedVillagers.push('lyra');
         if (actionId === 'rescue_lyra_kind') {
-          this.save.resolve = clamp(this.save.resolve + 6, 0, 100);
+          this.adjustResolve(6);
           this.save.ashShards += 75;
           this.showToast('Rescued Apprentice Lyra (+6 Resolve, +75 Ash Shards)');
         } else {
-          this.save.resolve = clamp(this.save.resolve - 5, 0, 100);
+          this.adjustResolve(-5);
           this.save.ashShards += 140;
           this.showToast('Claimed Market Toll (-5 Resolve, +140 Ash Shards)');
         }
@@ -1072,6 +1308,56 @@ export class AshenEngine {
     } else if (actionId === 'chapel_trial_start') {
       this.setScreen('playing');
       this.startSpiritRealm('chapel_trial', 'Ruined Chapel: Spirit Echoes', 10);
+    } else if (actionId === 'oren_forest_warned') {
+      this.save.elderOrenForestSceneSeen = true;
+      this.save.villageNorthGateOpen = true;
+      this.save.miraAntidoteUnlocked = true;
+      if (this.save.mainStage === 'return_village_forest') {
+        this.save.mainStage = 'enter_forest';
+      }
+      this.persistSave();
+      this.callbacks.onSaveChanged({ ...this.save });
+      this.setScreen('playing');
+      this.showToast('North Gate Unsealed · Speak with Mira or Enter Whispering Forest');
+    } else if (actionId === 'wren_accept') {
+      if (this.save.wrenQuestStage === 'none') {
+        this.save.wrenQuestStage = 'active';
+        this.persistSave();
+        this.callbacks.onSaveChanged({ ...this.save });
+        this.showToast('Quest Accepted: Blighted Glowcaps (0/3)');
+      }
+      this.setScreen('playing');
+    } else if (actionId === 'wren_turnin') {
+      if (this.save.wrenQuestStage !== 'complete' && this.save.collectedGlowcaps.length >= 3) {
+        this.save.wrenQuestStage = 'complete';
+        this.save.ashShards += 220;
+        this.save.antidoteCharges = Math.min(4, this.save.antidoteCharges + 2);
+        this.adjustResolve(6);
+        soundEngine.playVictory();
+        this.persistSave();
+        this.callbacks.onSaveChanged({ ...this.save });
+        this.showToast('Wren Quest Complete (+220 Shards, +2 Antidotes, +6 Resolve)');
+      }
+      this.setScreen('playing');
+    } else if (actionId === 'veyra_accept') {
+      if (this.save.veyraQuestStage === 'none') {
+        this.save.veyraQuestStage = 'active';
+        this.persistSave();
+        this.callbacks.onSaveChanged({ ...this.save });
+        this.showToast('Quest Accepted: Silent Forest Totems (0/3)');
+      }
+      this.setScreen('playing');
+    } else if (actionId === 'veyra_turnin') {
+      if (this.save.veyraQuestStage !== 'complete' && this.save.cleansedTotems.length >= 3) {
+        this.save.veyraQuestStage = 'complete';
+        this.save.ashShards += 260;
+        this.adjustResolve(8);
+        soundEngine.playVictory();
+        this.persistSave();
+        this.callbacks.onSaveChanged({ ...this.save });
+        this.showToast('Veyra Quest Complete (+260 Shards, +8 Resolve)');
+      }
+      this.setScreen('playing');
     } else {
       this.setScreen('playing');
     }
@@ -1132,10 +1418,28 @@ export class AshenEngine {
     this.activeMercy = null;
     this.timeScale = 1;
 
+    if (bossKey === 'practice') {
+      if (enemy) {
+        enemy.hp = enemy.maxHp;
+        enemy.aiState = 'idle';
+      }
+      const previewLabel =
+        outcome === 'spared'
+          ? 'Mercy Preview (+15 Resolve in real fights)'
+          : outcome === 'absorbed'
+          ? 'Absorb Preview (-18 Resolve in real fights)'
+          : 'Defeat Preview (0 Resolve in real fights)';
+      this.triggerOutcomeScene('Practice Complete · Resolve Unchanged', previewLabel, outcome === 'spared' ? 'mercy' : outcome === 'absorbed' ? 'absorb' : 'defeat', 2.4);
+      this.showToast('Practice Preview: Resolve & Shards unchanged');
+      this.pushHud(true);
+      return;
+    }
+
     const reward = applyBossMercyOutcome(bossKey, outcome);
-    this.save.resolve = clamp(this.save.resolve + reward.resolveDelta, 0, 100);
+    this.adjustResolve(reward.resolveDelta);
     this.save.ashShards += reward.bonusShards;
     this.save.bossOutcomes[bossKey] = outcome;
+    this.save.resolveGuideUnlocked = true;
 
     for (const itemId of reward.unlockedItems) {
       if (!this.save.unlockedItemIds.includes(itemId)) {
@@ -1150,6 +1454,7 @@ export class AshenEngine {
     }
 
     if (enemy) {
+      recordBestiaryResolution(this.save, enemy.type);
       if (outcome === 'spared') {
         enemy.aiState = 'spared';
         this.save.sparedEnemyCount += 1;
@@ -1172,13 +1477,21 @@ export class AshenEngine {
         this.save.mainStage = 'enter_crypt';
       }
       soundEngine.playVictory();
-      const note =
+      const tone = outcome === 'spared' ? 'mercy' : outcome === 'absorbed' ? 'absorb' : 'defeat';
+      const title =
         outcome === 'spared'
-          ? 'Ashbound Captain Spared (+15 Resolve) · Crypt Key & Oath Ring Obtained!'
+          ? 'Captain Serik Spared (+15 Resolve)'
           : outcome === 'absorbed'
-          ? `Absorbed ${ABSORBED_ABILITY_INFO.captain_cleave.name} (-18 Resolve) · Crypt Key Obtained!`
-          : `Ashbound Captain Defeated (+${reward.bonusShards} Ash Shards) · Crypt Key Obtained!`;
-      this.showToast(note);
+          ? `Absorbed ${ABSORBED_ABILITY_INFO.captain_cleave.name} (-18 Resolve)`
+          : 'Ashbound Captain Defeated';
+      const line =
+        outcome === 'spared'
+          ? 'Serik lowers his blade and entrusts his Oath Ring & Crypt Key. Speak with Elder Oren in the village.'
+          : outcome === 'absorbed'
+          ? 'You draw the ember from his armor. Speak with Elder Oren in the village when you return.'
+          : 'Serik falls at his post, leaving the Crypt Key behind. Elder Oren will hear of his vigil.';
+      this.triggerOutcomeScene(title, line, tone, 3.2);
+      this.showToast(`${title} · Resolve Guide Unlocked in Quests & Lore`);
     } else if (bossKey === 'warden') {
       this.save.hasVillageSeal = true;
       if (!this.save.defeatedBosses.includes('warden_miniboss')) {
@@ -1192,21 +1505,67 @@ export class AshenEngine {
         this.save.mainStage = 'return_elder';
       }
       soundEngine.playVictory();
-      const note =
+      const tone = outcome === 'spared' ? 'mercy' : outcome === 'absorbed' ? 'absorb' : 'defeat';
+      const title =
         outcome === 'spared'
-          ? 'Crypt Warden Spared (+15 Resolve) · Village Seal Reclaimed!'
+          ? 'Crypt Warden Spared (+15 Resolve)'
           : outcome === 'absorbed'
-          ? `Absorbed ${ABSORBED_ABILITY_INFO.warden_bulwark.name} (-20 Resolve) · Village Seal Reclaimed!`
-          : 'Crypt Warden Defeated · Village Seal & Cinder Edge Reclaimed!';
-      this.showToast(note);
+          ? `Absorbed ${ABSORBED_ABILITY_INFO.warden_bulwark.name} (-20 Resolve)`
+          : 'Crypt Warden Defeated';
+      this.triggerOutcomeScene(
+        title,
+        'The Village Seal rings clearly in your hand. Return to Elder Oren to unseal the Sanctum.',
+        tone,
+        2.8
+      );
+      this.showToast(`${title} · Village Seal Reclaimed!`);
     } else if (bossKey === 'vaelkor') {
       if (!this.save.defeatedBosses.includes('boss_vaelkor')) {
         this.save.defeatedBosses.push('boss_vaelkor');
       }
-      this.save.mainStage = 'complete';
+      this.save.villageNorthGateOpen = true;
+      this.save.miraAntidoteUnlocked = true;
+      this.save.heartRootDrillSeen = true;
+      this.save.mainStage = 'return_village_forest';
       this.bossArenaActive = false;
       soundEngine.playVictory();
+      const tone = outcome === 'spared' ? 'mercy' : outcome === 'absorbed' ? 'absorb' : 'defeat';
+      this.triggerOutcomeScene(
+        outcome === 'spared'
+          ? 'Vaelkor Forgiven (+18 Resolve)'
+          : outcome === 'absorbed'
+          ? 'Vaelkor’s Ember Consumed (-25 Resolve)'
+          : 'Vaelkor Felled',
+        'The eastern Sanctum gate unseals toward the Sanctum Threshold & Ashen Village North Gate.',
+        tone,
+        3.0
+      );
       this.pendingVictoryTimer = 0.8;
+    } else if (bossKey === 'saint') {
+      if (!this.save.defeatedBosses.includes('boss_root_saint')) {
+        this.save.defeatedBosses.push('boss_root_saint');
+      }
+      this.saintArenaActive = false;
+      this.save.heartRootChoice = reward.heartRootChoice ?? 'severed';
+      this.save.hasSpiritGrapple = true;
+      this.tetherRevealTimer = 2.6;
+      this.save.mainStage = 'anchor_grotto';
+      soundEngine.playVictory();
+      soundEngine.playGrapple();
+      const gKey = formatKeyLabel(this.save.settings.keyBindings.grapple);
+      const header =
+        outcome === 'spared'
+          ? 'Heart-Root Purified (+18 Resolve) · Spirit Grapple Bound'
+          : outcome === 'absorbed'
+          ? 'Rootheart Claimed (-22 Resolve) · Spirit Grapple Bound'
+          : 'Rootbound Husk Severed · Spirit Grapple Bound';
+      this.triggerOutcomeScene(
+        header,
+        `Luminous spirit silk binds to your gauntlet. Enter Anchor Grotto east and press [${gKey}] to Grapple.`,
+        'grapple',
+        3.8
+      );
+      this.showToast(`Spirit Grapple Unlocked [${gKey}] · Anchor Grotto Open East`);
     }
 
     this.persistSave();
@@ -1219,7 +1578,8 @@ export class AshenEngine {
     if (!target) return false;
     target.aiState = 'spared';
     target.vx = 0;
-    this.save.resolve = clamp(this.save.resolve + 3, 0, 100);
+    recordBestiaryResolution(this.save, target.type);
+    this.adjustResolve(3);
     this.save.sparedEnemyCount += 1;
     const gain = Math.max(15, Math.round(target.soulsReward * 0.75));
     this.save.ashShards += gain;
@@ -1244,11 +1604,20 @@ export class AshenEngine {
       | 'crypt'
       | 'warden'
       | 'boss'
+      | 'threshold'
+      | 'forest_trail'
+      | 'moonpool'
+      | 'mire'
+      | 'thicket'
+      | 'saint'
+      | 'anchor_grotto'
+      | 'canopy'
   ): void {
     const ts = this.map.tileSize;
     const O = VILLAGE_OFFSET_X;
     this.bossArenaActive = false;
     this.captainArenaActive = false;
+    this.saintArenaActive = false;
     this.activeQte = null;
     this.spiritRealm = null;
     this.activeMercy = null;
@@ -1304,9 +1673,62 @@ export class AshenEngine {
       }
       this.player.x = 578 * ts;
       this.player.y = 24 * ts - 44;
+    } else {
+      this.save.tutorialCompleted = true;
+      this.save.tutorialStep = 'complete';
+      this.save.hasCryptKey = true;
+      this.save.cryptPuzzleSolved = true;
+      this.save.hasVillageSeal = true;
+      this.save.sanctumGateOpen = true;
+      this.save.villageNorthGateOpen = true;
+      this.save.miraAntidoteUnlocked = true;
+      for (const b of ['captain_miniboss', 'warden_miniboss', 'boss_vaelkor']) {
+        if (!this.save.defeatedBosses.includes(b)) this.save.defeatedBosses.push(b);
+      }
+      if (zone === 'threshold') {
+        this.player.x = 622 * ts;
+        this.player.y = 24 * ts - 44;
+      } else if (zone === 'forest_trail') {
+        this.save.mainStage = 'confront_saint';
+        this.player.x = 652 * ts;
+        this.player.y = 22 * ts - 44;
+      } else if (zone === 'moonpool') {
+        this.save.mainStage = 'confront_saint';
+        this.player.x = 720 * ts;
+        this.player.y = 22 * ts - 44;
+      } else if (zone === 'mire') {
+        this.save.mainStage = 'confront_saint';
+        this.player.x = 738 * ts;
+        this.player.y = 22 * ts - 44;
+      } else if (zone === 'thicket') {
+        this.save.mainStage = 'confront_saint';
+        this.player.x = 792 * ts;
+        this.player.y = 22 * ts - 44;
+      } else if (zone === 'saint') {
+        this.save.mainStage = 'confront_saint';
+        this.player.x = 882 * ts;
+        this.player.y = 23 * ts - 44;
+      } else if (zone === 'anchor_grotto') {
+        this.save.hasSpiritGrapple = true;
+        if (!this.save.defeatedBosses.includes('boss_root_saint')) {
+          this.save.defeatedBosses.push('boss_root_saint');
+        }
+        this.save.mainStage = 'anchor_grotto';
+        this.player.x = 920 * ts;
+        this.player.y = 22 * ts - 44;
+      } else if (zone === 'canopy') {
+        this.save.hasSpiritGrapple = true;
+        this.save.anchorGrottoCleared = true;
+        if (!this.save.defeatedBosses.includes('boss_root_saint')) {
+          this.save.defeatedBosses.push('boss_root_saint');
+        }
+        this.player.x = 950 * ts;
+        this.player.y = 22 * ts - 44;
+      }
     }
     this.player.vx = 0;
     this.player.vy = 0;
+    this.spawnWorldEnemies(true);
     this.snapCameraToPlayer();
     this.persistSave();
     this.callbacks.onSaveChanged({ ...this.save });
@@ -1386,6 +1808,7 @@ export class AshenEngine {
         if (def.type === 'captain' && this.save.defeatedBosses.includes('captain_miniboss')) continue;
         if (def.type === 'warden' && this.save.defeatedBosses.includes('warden_miniboss')) continue;
         if (def.type === 'boss' && this.save.defeatedBosses.includes('boss_vaelkor')) continue;
+        if (def.type === 'root_saint' && this.save.defeatedBosses.includes('boss_root_saint')) continue;
       }
       if (def.id === 'tut_ranged_target' && isTutorialStepAtOrPast(this.save.tutorialStep, 'heal_flask')) {
         continue;
@@ -1439,6 +1862,12 @@ export class AshenEngine {
       captain: { name: 'Ashbound Captain', w: 34, h: 56, hp: 260, souls: 200, shielded: false },
       warden: { name: 'Crypt Warden', w: 40, h: 60, hp: 330, souls: 280, shielded: false },
       boss: { name: 'Vaelkor, Herald of Ash', w: 38, h: 68, hp: 640, souls: 600, shielded: false },
+      forest_stalker: { name: 'Forest Stalker', w: 24, h: 40, hp: 88, souls: 65, shielded: false },
+      thorn_sentinel: { name: 'Thorn Sentinel', w: 30, h: 46, hp: 135, souls: 95, shielded: true },
+      sporecaster: { name: 'Blight Sporecaster', w: 24, h: 42, hp: 76, souls: 60, shielded: false },
+      vine_wraith: { name: 'Vine Wraith', w: 26, h: 42, hp: 82, souls: 75, shielded: false },
+      root_horror: { name: 'Sunless Root Horror', w: 38, h: 54, hp: 240, souls: 210, shielded: false },
+      root_saint: { name: 'The Rootbound Saint', w: 44, h: 64, hp: 520, souls: 450, shielded: false },
     };
     const c = cfg[type];
     const hp = customHp ?? c.hp;
@@ -1459,13 +1888,28 @@ export class AshenEngine {
       patrolMinX,
       patrolMaxX,
       patrolDir: 1,
-      aiState: type === 'dummy' || type === 'target' ? 'idle' : type === 'ambusher' ? 'ambush_wait' : 'patrol',
+      aiState:
+        type === 'dummy' || type === 'target'
+          ? 'idle'
+          : type === 'ambusher' || type === 'forest_stalker'
+          ? 'ambush_wait'
+          : 'patrol',
       stateTimer: 0.4,
       attackCooldown: 0.5,
-      attackKind: type === 'archer' ? 'shoot' : 'melee',
+      attackKind:
+        type === 'archer'
+          ? 'shoot'
+          : type === 'sporecaster'
+          ? 'spore'
+          : type === 'vine_wraith'
+          ? 'phase_dart'
+          : 'melee',
       parryable: true,
       hasHitPlayerThisSwing: false,
       shieldedFront: c.shielded,
+      shieldCracks: 0,
+      poiseHits: 0,
+      weakPointExposedTimer: 0,
       phase: 1,
       hitFlashTimer: 0,
       koTimer: 0,
@@ -1508,7 +1952,10 @@ export class AshenEngine {
     } else if (this.screen === 'title' || this.screen === 'character') {
       soundEngine.setMusicIntensity('silent');
     } else {
-      soundEngine.setMusicIntensity('ambient');
+      const tx = Math.floor((this.player.x + this.player.w * 0.5) / this.map.tileSize);
+      const ty = Math.floor((this.player.y + this.player.h * 0.5) / this.map.tileSize);
+      const room = getRoomAtTile(tx, ty);
+      soundEngine.setMusicIntensity(isForestRoom(room.id) ? 'forest_ambient' : 'ambient');
     }
 
     if (this.ctx && (this.screen === 'playing' || this.needsStaticRender)) {
@@ -1522,6 +1969,7 @@ export class AshenEngine {
         projectiles: this.projectiles,
         waves: this.waves,
         cryptTraps: this.cryptTraps,
+        crumblePlatforms: this.crumblePlatforms,
         particles: this.particles,
         floatingNumbers: this.floatingNumbers,
         cameraX: this.cameraX,
@@ -1532,21 +1980,33 @@ export class AshenEngine {
         shortcutOpen: this.save.shortcutOpen,
         awakeningGateOpen: this.save.awakeningGateOpen,
         tunnelWallBroken: this.save.tunnelWallBroken,
+        secretBarkBroken: this.save.secretBarkBroken,
         hasCryptKey: this.save.hasCryptKey,
         cryptPuzzleSolved: this.save.cryptPuzzleSolved,
         sanctumGateOpen: this.save.sanctumGateOpen,
+        villageNorthGateOpen: this.save.villageNorthGateOpen,
+        forestShortcutOpen: this.save.forestShortcutOpen,
+        hasSpiritGrapple: this.save.hasSpiritGrapple,
+        heartRootChoice: this.save.heartRootChoice,
         cryptRunesLit: new Set(this.save.cryptRunesLit),
         litBraziers: new Set(this.save.litBraziers),
+        cleansedTotems: new Set(this.save.cleansedTotems),
+        collectedGlowcaps: new Set(this.save.collectedGlowcaps),
+        usedAntidoteCaches: new Set(this.usedAntidoteCaches),
         droppedShards: this.save.droppedShards,
         collectedItemIds: new Set(this.save.unlockedItemIds),
         lockOnTargetId: this.findLockOnTarget()?.id ?? null,
-        bossArenaActive: this.bossArenaActive || this.captainArenaActive,
+        grappleTarget: this.activeGrappleTarget,
+        bossArenaActive: this.bossArenaActive || this.captainArenaActive || this.saintArenaActive,
         closedTutorialBarrierCols: this.getClosedTutorialBarriers(),
         highlightedPropId: this.getHighlightedPropId(),
         crackedStoneBroken: this.crackedStoneBroken,
         collapsingDoorDrop: this.collapsingDoorDrop,
         cinematicProgress:
           this.save.tutorialStep === 'intro' ? clamp(this.cinematicTimer / 2.0, 0, 1) : 1,
+        tetherRevealTimer: this.tetherRevealTimer,
+        grappleKeyLabel: formatKeyLabel(this.save.settings.keyBindings.grapple),
+        antidoteKeyLabel: formatKeyLabel(this.save.settings.keyBindings.antidote),
         spiritRealm: this.spiritRealm,
       });
     }
@@ -1598,7 +2058,9 @@ export class AshenEngine {
     mapAction(5, 'ranged');
     mapAction(6, 'ultimate');
     mapAction(7, 'heal');
+    mapAction(8, 'grapple');
     mapAction(12, 'interact');
+    mapAction(13, 'antidote');
   }
 
   private updateSimulation(dt: number): void {
@@ -1627,6 +2089,16 @@ export class AshenEngine {
     if (this.bossBannerTimer > 0) {
       this.bossBannerTimer -= dt;
       if (this.bossBannerTimer <= 0) this.bossBanner = null;
+    }
+    if (this.resolveExpandedTimer > 0) {
+      this.resolveExpandedTimer = Math.max(0, this.resolveExpandedTimer - dt);
+    }
+    if (this.tetherRevealTimer > 0) {
+      this.tetherRevealTimer = Math.max(0, this.tetherRevealTimer - dt);
+    }
+    if (this.outcomeSceneTimer > 0) {
+      this.outcomeSceneTimer -= dt;
+      if (this.outcomeSceneTimer <= 0) this.outcomeScene = null;
     }
 
     if (this.pendingDeathTimer > 0) {
@@ -1672,7 +2144,9 @@ export class AshenEngine {
     const simDt = dt * this.timeScale;
     this.runTime += simDt;
 
+    this.updateCrumblePlatforms(simDt);
     this.updatePlayer(simDt);
+    this.activeGrappleTarget = this.computeActiveGrappleTarget();
     this.updateTutorialSequence(simDt);
     this.updateCryptTraps(simDt);
     this.updateEnemies(simDt);
@@ -1681,6 +2155,65 @@ export class AshenEngine {
     this.updateCamera(dt);
     this.updateMusicState();
     this.pushHud(false);
+  }
+
+  private updateCrumblePlatforms(dt: number): void {
+    for (const cp of this.crumblePlatforms) {
+      if (cp.state === 'shaking') {
+        cp.timer -= dt;
+        if (cp.timer <= 0) {
+          cp.state = 'fallen';
+          cp.timer = 2.6;
+          this.spawnBurst(cp.x + cp.w * 0.5, cp.y, 10, '#4d7c0f', 110, 40);
+        }
+      } else if (cp.state === 'fallen') {
+        cp.timer -= dt;
+        if (cp.timer <= 0) {
+          cp.state = 'intact';
+          cp.timer = 0;
+        }
+      }
+    }
+  }
+
+  private computeActiveGrappleTarget(): GrappleTargetSim | null {
+    if (!this.save.hasSpiritGrapple) return null;
+    const p = this.player;
+    const pcx = p.x + p.w * 0.5;
+    const pcy = p.y + p.h * 0.5;
+    const candidates: GrappleTargetSim[] = [];
+
+    for (const prop of this.props) {
+      if (prop.kind !== 'spirit_anchor' || prop.id === 'anchor_threshold_tease') continue;
+      candidates.push({
+        id: prop.id,
+        x: prop.x,
+        y: prop.y,
+        kind: 'anchor',
+        label: prop.label ?? 'Spirit Anchor',
+      });
+    }
+    for (const e of this.enemies) {
+      if (
+        e.aiState === 'dead' ||
+        e.aiState === 'spared' ||
+        e.aiState === 'kneeling' ||
+        e.type === 'dummy' ||
+        e.type === 'construct' ||
+        e.type === 'target'
+      ) {
+        continue;
+      }
+      candidates.push({
+        id: e.id,
+        x: e.x + e.w * 0.5,
+        y: e.y + e.h * 0.45,
+        kind: 'enemy',
+        label: e.name,
+      });
+    }
+
+    return selectBestGrappleTarget(pcx, pcy, p.facing, this.stats.grappleReach, candidates);
   }
 
   private updateActiveQte(dt: number): void {
@@ -1737,14 +2270,16 @@ export class AshenEngine {
   }
 
   private startSpiritRealm(
-    context: 'vaelkor_p3' | 'chapel_trial',
+    context: 'vaelkor_p3' | 'chapel_trial' | 'sanctum_prelude' | 'heart_root_drill',
     title: string,
-    duration: number
+    duration: number,
+    subtitle?: string
   ): void {
     this.spiritRealm = {
       active: true,
       context,
       title,
+      subtitle,
       soulX: 0,
       soulY: 0.35,
       soulHp: 100,
@@ -1753,7 +2288,7 @@ export class AshenEngine {
       dashCooldown: 0,
       elapsed: 0,
       duration,
-      waveTimer: 0.2,
+      waveTimer: 0.35,
       waveIndex: 0,
       bullets: [],
     };
@@ -1789,55 +2324,78 @@ export class AshenEngine {
       sr.soulY = clamp(sr.soulY + (my / len) * speed * dt, -0.88, 0.88);
     }
 
+    const isLowStakesDrill = sr.context === 'sanctum_prelude' || sr.context === 'heart_root_drill';
+
     // Spawn geometric Spirit Realm projectile patterns
     sr.waveTimer -= dt;
     if (sr.waveTimer <= 0) {
       sr.waveIndex += 1;
-      sr.waveTimer = sr.context === 'vaelkor_p3' ? 0.65 : 0.78;
-      if (sr.waveIndex % 3 === 1) {
-        // Radial ember ring from center-top
-        const count = 10;
-        const rot = sr.waveIndex * 0.35;
+      if (isLowStakesDrill) {
+        sr.waveTimer = 1.05;
+        const count = 8;
+        const rot = sr.waveIndex * 0.45;
+        const ringColor = sr.context === 'heart_root_drill' ? '#5eead4' : '#fbbf24';
         for (let i = 0; i < count; i++) {
+          // Leave wide gap on indices 0 and 1 so a watchful player can easily weave through
+          if (i === 0 || i === 1) continue;
           const ang = rot + (i / count) * Math.PI * 2;
           sr.bullets.push({
             x: 0,
-            y: -0.65,
-            vx: Math.cos(ang) * 0.68,
-            vy: Math.sin(ang) * 0.68,
-            radius: 0.045,
-            color: '#f97316',
+            y: -0.58,
+            vx: Math.cos(ang) * 0.42,
+            vy: Math.sin(ang) * 0.42,
+            radius: 0.044,
+            color: ringColor,
             life: 4.0,
           });
         }
-      } else if (sr.waveIndex % 3 === 2) {
-        // Aimed 3-fan burst toward Soul Core
-        const baseAng = Math.atan2(sr.soulY - -0.85, sr.soulX - 0);
-        for (const offset of [-0.28, 0, 0.28]) {
-          const ang = baseAng + offset;
-          sr.bullets.push({
-            x: 0,
-            y: -0.85,
-            vx: Math.cos(ang) * 0.92,
-            vy: Math.sin(ang) * 0.92,
-            radius: 0.05,
-            color: '#fbbf24',
-            life: 3.5,
-          });
-        }
       } else {
-        // Horizontal sweeping soul lanes
-        const fromLeft = sr.waveIndex % 2 === 0;
-        for (const rowY of [-0.55, 0.0, 0.55]) {
-          sr.bullets.push({
-            x: fromLeft ? -0.95 : 0.95,
-            y: rowY + (Math.random() - 0.5) * 0.16,
-            vx: fromLeft ? 0.85 : -0.85,
-            vy: 0,
-            radius: 0.045,
-            color: '#38bdf8',
-            life: 3.2,
-          });
+        sr.waveTimer = sr.context === 'vaelkor_p3' ? 0.65 : 0.78;
+        if (sr.waveIndex % 3 === 1) {
+          // Radial ember ring from center-top
+          const count = 10;
+          const rot = sr.waveIndex * 0.35;
+          for (let i = 0; i < count; i++) {
+            const ang = rot + (i / count) * Math.PI * 2;
+            sr.bullets.push({
+              x: 0,
+              y: -0.65,
+              vx: Math.cos(ang) * 0.68,
+              vy: Math.sin(ang) * 0.68,
+              radius: 0.045,
+              color: '#f97316',
+              life: 4.0,
+            });
+          }
+        } else if (sr.waveIndex % 3 === 2) {
+          // Aimed 3-fan burst toward Soul Core
+          const baseAng = Math.atan2(sr.soulY - -0.85, sr.soulX - 0);
+          for (const offset of [-0.28, 0, 0.28]) {
+            const ang = baseAng + offset;
+            sr.bullets.push({
+              x: 0,
+              y: -0.85,
+              vx: Math.cos(ang) * 0.92,
+              vy: Math.sin(ang) * 0.92,
+              radius: 0.05,
+              color: '#fbbf24',
+              life: 3.5,
+            });
+          }
+        } else {
+          // Horizontal sweeping soul lanes
+          const fromLeft = sr.waveIndex % 2 === 0;
+          for (const rowY of [-0.55, 0.0, 0.55]) {
+            sr.bullets.push({
+              x: fromLeft ? -0.95 : 0.95,
+              y: rowY + (Math.random() - 0.5) * 0.16,
+              vx: fromLeft ? 0.85 : -0.85,
+              vy: 0,
+              radius: 0.045,
+              color: '#38bdf8',
+              life: 3.2,
+            });
+          }
         }
       }
     }
@@ -1854,10 +2412,16 @@ export class AshenEngine {
       }
       if (sr.iframeTimer <= 0 && Math.hypot(b.x - sr.soulX, b.y - sr.soulY) < b.radius + 0.05) {
         sr.bullets.splice(i, 1);
+        this.trauma = 0.28;
+        soundEngine.playPlayerHurt();
+        if (isLowStakesDrill) {
+          // Non-lethal Spirit Echo Prelude / Drill: being struck drains Soul Integrity and ends cleanly
+          sr.soulHp = 0;
+          this.finishSpiritRealm(false);
+          return;
+        }
         sr.soulHp = Math.max(0, sr.soulHp - 18);
         sr.iframeTimer = 0.5;
-        this.trauma = 0.35;
-        soundEngine.playPlayerHurt();
         if (sr.soulHp <= 0) {
           this.finishSpiritRealm(false);
           return;
@@ -1875,10 +2439,30 @@ export class AshenEngine {
     this.spiritRealm = null;
     if (!sr) return;
 
-    if (sr.context === 'chapel_trial') {
+    if (sr.context === 'sanctum_prelude') {
+      this.save.sanctumPreludeSeen = true;
+      this.persistSave();
+      this.callbacks.onSaveChanged({ ...this.save });
+      if (survived) {
+        soundEngine.playShrineRest();
+        this.showToast('Soul Integrity Attuned · Vaelkor Approaches');
+      } else {
+        this.showToast('Spirit Echo Ended Cleanly · Stand Ready for Vaelkor');
+      }
+    } else if (sr.context === 'heart_root_drill') {
+      this.save.heartRootDrillSeen = true;
+      this.persistSave();
+      this.callbacks.onSaveChanged({ ...this.save });
+      if (survived) {
+        soundEngine.playShrineRest();
+        this.showToast('Soul Integrity Attuned · The Rootbound Saint Awakes');
+      } else {
+        this.showToast('Heart-Root Echo Receded · The Rootbound Saint Awakes');
+      }
+    } else if (sr.context === 'chapel_trial') {
       if (survived) {
         this.save.chapelTrialCleared = true;
-        this.save.resolve = clamp(this.save.resolve + 10, 0, 100);
+        this.adjustResolve(10);
         this.save.ashShards += 150;
         this.persistSave();
         this.callbacks.onSaveChanged({ ...this.save });
@@ -1904,13 +2488,30 @@ export class AshenEngine {
     this.pushHud(true);
   }
 
-  private openBossMercyChoice(enemy: EnemySim, bossKey: 'captain' | 'warden' | 'vaelkor'): void {
-    enemy.hp = 1;
+  private openBossMercyChoice(
+    enemy: EnemySim,
+    bossKey: 'captain' | 'warden' | 'vaelkor' | 'saint' | 'practice'
+  ): void {
+    enemy.hp = Math.max(1, enemy.hp);
     enemy.aiState = 'kneeling';
     enemy.vx = 0;
     this.timeScale = 0.2;
 
-    if (bossKey === 'captain') {
+    if (bossKey === 'practice') {
+      this.activeMercy = {
+        enemyId: enemy.id,
+        bossKey,
+        info: {
+          enemyId: enemy.id,
+          name: 'Training Yard Practice',
+          title: 'Preview Only · Resolve & Ash Shards Unchanged',
+          spareSummary: 'Spare (+Resolve): Preserve foes & unlock mercy rewards.',
+          defeatSummary: 'Defeat (0 Resolve): Honorable kill for maximum Shards.',
+          absorbSummary: 'Absorb (-Resolve): Claim boss power at the cost of Resolve.',
+          isPractice: true,
+        },
+      };
+    } else if (bossKey === 'captain') {
       this.activeMercy = {
         enemyId: enemy.id,
         bossKey,
@@ -1936,6 +2537,22 @@ export class AshenEngine {
           absorbSummary: "-20 Resolve · Gain Warden's Bulwark (+5 DEF/+30 HP) & Village Seal",
         },
       };
+    } else if (bossKey === 'saint') {
+      this.activeMercy = {
+        enemyId: enemy.id,
+        bossKey,
+        info: {
+          enemyId: enemy.id,
+          name: 'The Rootbound Saint',
+          title: 'Ancient Sap Exposed · Decide the Heart-Root’s Fate',
+          spareLabel: 'Purify the Heart-Root',
+          defeatLabel: 'Sever the Rootbound Husk',
+          absorbLabel: 'Claim the Rootheart',
+          spareSummary: '+18 Resolve · Cleansed Sap Core & Spirit Grapple',
+          defeatSummary: '+520 Ash Shards · Restores Natural Forest Silence & Spirit Grapple',
+          absorbSummary: '-22 Resolve · Rootbound Vow, Heart-Root Sigil & Spirit Grapple',
+        },
+      };
     } else {
       this.activeMercy = {
         enemyId: enemy.id,
@@ -1955,20 +2572,60 @@ export class AshenEngine {
 
   private updateCryptTraps(dt: number): void {
     const px = this.player.x + this.player.w * 0.5;
-    if (px < 460 * this.map.tileSize || px > 540 * this.map.tileSize) return;
+    const py = this.player.y + this.player.h;
+    const ts = this.map.tileSize;
+    const inCrypt = px >= 460 * ts && px <= 540 * ts;
+    const inForest = px >= 648 * ts;
+    if (!inCrypt && !inForest) return;
 
     for (const trap of this.cryptTraps) {
       trap.activeFlashTimer = Math.max(0, trap.activeFlashTimer - dt);
-      trap.timer += dt;
-      if (trap.timer >= trap.period) {
-        trap.timer = 0;
-        trap.activeFlashTimer = 0.35;
-        if (trap.kind === 'ember_jet') {
-          this.spawnWave(trap.x - 10, trap.y - 36, trap.dir * 190, 20, 36, 16, 0.85, '#f97316', false);
-        } else {
-          this.spawnProjectile(false, trap.x, trap.y - 16, trap.dir * 320, 0, 5, 14, '#fbbf24', 0);
+      if (trap.kind === 'ember_jet' || trap.kind === 'wall_dart') {
+        if (!inCrypt) continue;
+        trap.timer += dt;
+        if (trap.timer >= trap.period) {
+          trap.timer = 0;
+          trap.activeFlashTimer = 0.35;
+          if (trap.kind === 'ember_jet') {
+            this.spawnWave(trap.x - 10, trap.y - 36, trap.dir * 190, 20, 36, 16, 0.85, '#f97316', false);
+          } else {
+            this.spawnProjectile(false, trap.x, trap.y - 16, trap.dir * 320, 0, 5, 14, '#fbbf24', 0);
+          }
+          soundEngine.playTelegraph();
         }
-        soundEngine.playTelegraph();
+      } else if (trap.kind === 'falling_branch') {
+        if (!inForest) continue;
+        if (trap.timer > 0) {
+          trap.timer = Math.max(0, trap.timer - dt);
+        } else if (Math.abs(px - trap.x) < 62 && py > trap.y) {
+          trap.timer = trap.period;
+          trap.activeFlashTimer = 0.55;
+          this.spawnProjectile(false, trap.x, trap.y + 12, 0, 330, 10, 16, '#84cc16', 0);
+          soundEngine.playTelegraph();
+        }
+      } else if (trap.kind === 'hidden_spike') {
+        if (!inForest) continue;
+        trap.timer += dt;
+        if (trap.timer >= trap.period - 0.45 && trap.activeFlashTimer <= 0.05) {
+          trap.activeFlashTimer = 0.45;
+        }
+        if (trap.timer >= trap.period) {
+          trap.timer = 0;
+          trap.activeFlashTimer = 0.3;
+          soundEngine.playTelegraph();
+          this.spawnBurst(trap.x, trap.y - 4, 8, '#a3e635', 110, -90);
+          if (Math.abs(px - trap.x) < 22 && Math.abs(py - trap.y) < 24) {
+            this.damagePlayer(15, trap.x, false);
+          }
+        }
+      } else if (trap.kind === 'poison_cloud') {
+        if (!inForest) continue;
+        trap.timer += dt;
+        if (trap.timer >= trap.period) {
+          trap.timer = 0;
+          trap.activeFlashTimer = 0.4;
+          this.spawnWave(trap.x, trap.y - 36, trap.dir * 95, 28, 36, 8, 1.5, '#4ade80', false, 24);
+        }
       }
     }
   }
@@ -2116,12 +2773,48 @@ export class AshenEngine {
 
     p.iframeTimer = Math.max(0, p.iframeTimer - dt);
     p.dashCooldownTimer = Math.max(0, p.dashCooldownTimer - dt);
+    p.grappleCooldownTimer = Math.max(0, p.grappleCooldownTimer - dt);
     p.wallJumpLockTimer = Math.max(0, p.wallJumpLockTimer - dt);
     this.wallCoyoteTimer = Math.max(0, this.wallCoyoteTimer - dt);
     p.parryCooldownTimer = Math.max(0, p.parryCooldownTimer - dt);
     p.parryTimer = Math.max(0, p.parryTimer - dt);
     p.comboResetTimer = Math.max(0, p.comboResetTimer - dt);
     if (p.comboResetTimer <= 0) p.comboStep = 0;
+
+    // Active Spirit Grapple zip movement
+    if (p.grappleTimer > 0) {
+      p.grappleTimer = Math.max(0, p.grappleTimer - dt);
+      const progress = 1 - p.grappleTimer / 0.24;
+      p.x = p.grappleStartX + (p.grappleTargetX - p.grappleStartX) * progress;
+      p.y = p.grappleStartY + (p.grappleTargetY - p.grappleStartY) * progress;
+      p.vx = 0;
+      p.vy = 0;
+      if (Math.random() < 0.7) {
+        this.spawnParticle(p.x + p.w * 0.5, p.y + p.h * 0.5, 0, 0, 3.2, 0.22, '#5eead4', 0);
+      }
+      if (p.grappleTimer <= 0) {
+        p.vy = -215;
+        p.doubleJumpUsed = false;
+        p.grounded = false;
+      }
+      const tsZip = this.map.tileSize;
+      const txZip = Math.floor((p.x + p.w * 0.5) / tsZip);
+      const tyZip = Math.floor((p.y + p.h * 0.5) / tsZip);
+      const roomZip = getRoomAtTile(txZip, tyZip);
+      if (!this.save.discoveredRooms.includes(roomZip.id)) {
+        this.save.discoveredRooms.push(roomZip.id);
+        this.persistSave();
+      }
+      if (roomZip.id === 'anchor_grotto' && txZip >= 945 && !this.save.anchorGrottoCleared) {
+        this.save.anchorGrottoCleared = true;
+        this.save.mainStage = 'complete';
+        this.persistSave();
+        this.callbacks.onSaveChanged({ ...this.save });
+        soundEngine.playVictory();
+        this.showToast('Anchor Grotto Mastered · Canopy Ascent Open East');
+      }
+      return;
+    }
 
     // Recover Dropped Ash Shards if walking over remnant
     if (this.save.droppedShards) {
@@ -2144,27 +2837,44 @@ export class AshenEngine {
       this.tryInteract();
     }
 
-    // [C] Spare nearby weakened non-boss enemy, [V] Use Ash Tonic
-    if (this.keysJustPressed.has('KeyC')) {
+    if (this.isActionJustPressed('grapple')) {
+      this.useGrapple();
+    }
+
+    const isPoisoned = p.statuses.some((s) => s.type === 'poison');
+    if (this.isActionJustPressed('antidote')) {
+      if ((isPoisoned || p.poisonBuildup > 0) && this.save.antidoteCharges > 0) {
+        this.useAntidote();
+      } else {
+        this.spareNearbyWeakenedEnemy();
+      }
+    } else if (this.keysJustPressed.has('KeyC') && this.save.settings.keyBindings.antidote !== 'KeyC') {
       this.spareNearbyWeakenedEnemy();
     }
+
     if (this.keysJustPressed.has('KeyV')) {
       this.useAshTonic();
     }
 
-    // Healing Flask ([R])
+    // Healing Flask ([R]) — Poison reduces Flask heal by 40%
     if (
       this.isActionJustPressed('heal') &&
       p.flasks > 0 &&
       (p.hp < p.maxHp || this.save.tutorialStep === 'heal_flask')
     ) {
       p.flasks -= 1;
-      const healAmt = stats.flaskHealAmount;
+      const healAmt = getEffectiveFlaskHeal(stats.flaskHealAmount, isPoisoned);
       p.hp = Math.min(p.maxHp, p.hp + healAmt);
       p.healFlashTimer = 0.35;
       soundEngine.playHeal();
-      this.spawnBurst(p.x + p.w * 0.5, p.y + p.h * 0.5, 16, '#34d399', 150, -60);
-      this.spawnFloatNumber(p.x + p.w * 0.5, p.y - 10, `+${healAmt}`, '#34d399', 1.1);
+      this.spawnBurst(p.x + p.w * 0.5, p.y + p.h * 0.5, 16, isPoisoned ? '#86efac' : '#34d399', 150, -60);
+      this.spawnFloatNumber(
+        p.x + p.w * 0.5,
+        p.y - 10,
+        isPoisoned ? `+${healAmt} (POISONED)` : `+${healAmt}`,
+        isPoisoned ? '#86efac' : '#34d399',
+        1.05
+      );
       if (this.save.tutorialStep === 'heal_flask') {
         this.advanceTutorialTo('ultimate_blast', 'Vitality Restored');
       }
@@ -2411,12 +3121,16 @@ export class AshenEngine {
 
     const wasGrounded = p.grounded;
     const prevX = p.x;
+    const prevBottom = p.y + p.h;
     const dropFlag = p.crouching && this.isActionDown('jump');
     const extraOpenCols: number[] = [];
     if (this.save.awakeningGateOpen) extraOpenCols.push(AWAKENING_LEVER_GATE_COL);
     if (this.save.hasCryptKey) extraOpenCols.push(CRYPT_GATE_COL);
     if (this.save.cryptPuzzleSolved) extraOpenCols.push(CRYPT_PUZZLE_GATE_COL);
     if (this.save.sanctumGateOpen) extraOpenCols.push(SANCTUM_GATE_COL);
+    if (this.save.defeatedBosses.includes('boss_vaelkor')) extraOpenCols.push(SANCTUM_EAST_GATE_COL);
+    if (this.save.secretBarkBroken) extraOpenCols.push(SECRET_BARK_WALL_COL);
+    if (this.save.defeatedBosses.includes('boss_root_saint')) extraOpenCols.push(SAINT_ARENA_GATE_COL);
 
     const col = resolveTileCollision(
       this.map,
@@ -2436,10 +3150,32 @@ export class AshenEngine {
     p.vy = col.vy;
     p.grounded = col.grounded;
 
+    // Crumbling Forest Platforms (one-way landing)
+    if (!dropFlag && col.vy >= 0) {
+      for (const cp of this.crumblePlatforms) {
+        if (cp.state === 'fallen') continue;
+        if (
+          p.x + p.w - 3 > cp.x &&
+          p.x + 3 < cp.x + cp.w &&
+          prevBottom <= cp.y + 8 &&
+          p.y + p.h >= cp.y
+        ) {
+          p.y = cp.y - p.h;
+          p.vy = 0;
+          p.grounded = true;
+          if (cp.state === 'intact') {
+            cp.state = 'shaking';
+            cp.timer = 0.65;
+            soundEngine.playTelegraph();
+          }
+          break;
+        }
+      }
+    }
+
     const ts = this.map.tileSize;
     // Underground tunnel secret wall bypass if broken
     if (this.save.tunnelWallBroken && p.y >= 26 * ts && col.onWallLeft && p.x <= (TUNNEL_SECRET_WALL_COL + 1) * ts) {
-      // Allow moving west through broken tunnel wall
       const desiredX = prevX + p.vx * dt;
       if (desiredX < (TUNNEL_SECRET_WALL_COL + 1) * ts) {
         p.x = desiredX;
@@ -2473,12 +3209,12 @@ export class AshenEngine {
       if (p.x + p.w > gx && p.x < gx + ts * 2) {
         p.x = gx - p.w;
         p.vx = 0;
-        const dashKey = this.save.settings.keyBindings.dash.replace('ShiftLeft', 'Shift').replace('Key', '');
+        const dashKey = formatKeyLabel(this.save.settings.keyBindings.dash);
         this.spawnFloatNumber(gx, p.y - 8, `DASH [${dashKey}]`, '#fbbf24', 0.9);
       }
     }
 
-    // Captain & Boss Arena locks
+    // Captain, Vaelkor & Rootbound Saint Arena locks
     if (this.captainArenaActive && p.x < 432 * ts) {
       p.x = 432 * ts;
       p.vx = Math.max(0, p.vx);
@@ -2491,6 +3227,10 @@ export class AshenEngine {
     }
     if (this.bossArenaActive && p.x < (SANCTUM_GATE_COL + 1) * ts) {
       p.x = (SANCTUM_GATE_COL + 1) * ts;
+      p.vx = Math.max(0, p.vx);
+    }
+    if (this.saintArenaActive && p.x < 879 * ts) {
+      p.x = 879 * ts;
       p.vx = Math.max(0, p.vx);
     }
 
@@ -2543,6 +3283,41 @@ export class AshenEngine {
       this.damagePlayer(18, p.x + p.w * 0.5, false);
     }
 
+    // Shallow moonpool water footsteps
+    if (col.inWater && p.grounded && Math.abs(p.vx) > 25 && Math.random() < 0.32) {
+      this.spawnParticle(p.x + p.w * 0.5, p.y + p.h - 2, (Math.random() - 0.5) * 40, -35, 2.2, 0.35, '#7dd3fc', 180);
+    }
+
+    // Poison status & Blighted Mire buildup
+    if (p.statuses.length > 0) {
+      const pTick = tickStatusEffects(p.statuses, dt);
+      p.statuses = pTick.nextEffects;
+      if (pTick.damageDealt > 0 && !this.debugInvincible && this.pendingDeathTimer <= 0) {
+        p.hp = Math.max(0, p.hp - pTick.damageDealt);
+        this.damageTaken += pTick.damageDealt;
+        this.spawnFloatNumber(p.x + p.w * 0.5, p.y - 8, `-${pTick.damageDealt}`, '#4ade80', 0.85);
+        if (p.hp <= 0) {
+          this.pendingDeathTimer = 0.55;
+          soundEngine.playDefeat();
+        }
+      }
+    }
+
+    if (col.touchedPoison) {
+      const hasPoison = p.statuses.some((s) => s.type === 'poison');
+      const exp = applyPoisonExposure(p.poisonBuildup, hasPoison, 44 * dt, stats.poisonResist);
+      p.poisonBuildup = exp.buildup;
+      if (exp.justTriggered) {
+        p.statuses.push({ type: 'poison', remaining: 8.5, tickTimer: 0, potency: 4 });
+        soundEngine.playPlayerHurt();
+        this.spawnFloatNumber(p.x + p.w * 0.5, p.y - 16, 'POISONED!', '#4ade80', 1.1);
+        const aKey = formatKeyLabel(this.save.settings.keyBindings.antidote);
+        this.showToast(`Poisoned! Press [${aKey}] for Antidote or cleanse at a Save Shrine`);
+      }
+    } else if (!p.statuses.some((s) => s.type === 'poison') && p.poisonBuildup > 0) {
+      p.poisonBuildup = Math.max(0, p.poisonBuildup - 12 * dt);
+    }
+
     const tx = Math.floor((p.x + p.w * 0.5) / ts);
     const ty = Math.floor((p.y + p.h * 0.5) / ts);
     const room = getRoomAtTile(tx, ty);
@@ -2550,6 +3325,15 @@ export class AshenEngine {
       this.save.discoveredRooms.push(room.id);
       this.persistSave();
       this.showToast(`Discovered: ${room.name}`);
+    }
+
+    if (
+      room.id === 'forest_trail' &&
+      (this.save.mainStage === 'return_village_forest' || this.save.mainStage === 'enter_forest')
+    ) {
+      this.save.mainStage = 'confront_saint';
+      this.persistSave();
+      this.callbacks.onSaveChanged({ ...this.save });
     }
 
     // Trigger Captain Mini-Boss Banner
@@ -2568,20 +3352,74 @@ export class AshenEngine {
       soundEngine.playTelegraph();
     }
 
-    // Trigger Vaelkor Sanctum Arena
+    // Ashen Sanctum: Spirit Echo Prelude once BEFORE Vaelkor engages (before Phase 1)
     if (
       room.id === 'sanctum' &&
       tx >= 577 &&
-      !this.bossArenaActive &&
       !this.save.defeatedBosses.includes('boss_vaelkor')
     ) {
-      this.bossArenaActive = true;
-      this.bossBanner = {
-        name: 'Vaelkor, Herald of Ash',
-        subtitle: 'Keeper of the Shattered Ember',
-      };
-      this.bossBannerTimer = 3.6;
-      soundEngine.playTelegraph();
+      if (!this.save.sanctumPreludeSeen) {
+        this.save.sanctumPreludeSeen = true;
+        this.save.heartRootDrillSeen = true;
+        this.persistSave();
+        this.callbacks.onSaveChanged({ ...this.save });
+        this.startSpiritRealm(
+          'sanctum_prelude',
+          'Spirit Echo Prelude',
+          6.5,
+          'Vaelkor: "Even ash remembers the shape of soul. Endure the echo."'
+        );
+      } else if (!this.bossArenaActive && !this.spiritRealm?.active) {
+        this.bossArenaActive = true;
+        this.bossBanner = {
+          name: 'Vaelkor, Herald of Ash',
+          subtitle: 'Keeper of the Shattered Ember',
+        };
+        this.bossBannerTimer = 3.6;
+        soundEngine.playTelegraph();
+      }
+    }
+
+    // Heart-Root Arena: Legacy Drill once if needed, then Rootbound Saint Boss Banner
+    if (
+      room.id === 'heart_root_arena' &&
+      tx >= 880 &&
+      !this.save.defeatedBosses.includes('boss_root_saint')
+    ) {
+      if (this.save.sanctumPreludeSeen && !this.save.heartRootDrillSeen) {
+        this.save.heartRootDrillSeen = true;
+        this.persistSave();
+        this.callbacks.onSaveChanged({ ...this.save });
+        this.startSpiritRealm(
+          'heart_root_drill',
+          'Heart-Root Echo',
+          6.5,
+          'A gentle pulse of sap tests your Soul Integrity before the Saint stirs.'
+        );
+      } else if (!this.saintArenaActive && !this.spiritRealm?.active) {
+        this.saintArenaActive = true;
+        this.bossBanner = {
+          name: 'The Rootbound Saint',
+          subtitle: 'Shepherd of the Whispering Heart-Root',
+        };
+        this.bossBannerTimer = 3.6;
+        soundEngine.playTelegraph();
+      }
+    }
+
+    // Anchor Grotto exit mastery
+    if (
+      room.id === 'anchor_grotto' &&
+      tx >= 945 &&
+      this.save.hasSpiritGrapple &&
+      !this.save.anchorGrottoCleared
+    ) {
+      this.save.anchorGrottoCleared = true;
+      this.save.mainStage = 'complete';
+      this.persistSave();
+      this.callbacks.onSaveChanged({ ...this.save });
+      soundEngine.playVictory();
+      this.showToast('Anchor Grotto Mastered · Canopy Ascent Open East');
     }
   }
 
@@ -2640,7 +3478,7 @@ export class AshenEngine {
     const speed = 560;
     const { damage } = calculateAttackDamage({
       baseDamage: this.stats.baseDamage,
-      attackMultiplier: COMBAT.rangedDamageMult,
+      attackMultiplier: COMBAT.rangedDamageMult * this.stats.rangedBonusMult,
       critRoll: Math.random(),
       critChance: this.stats.critChance,
       critMultiplier: this.stats.critMultiplier,
@@ -2749,6 +3587,26 @@ export class AshenEngine {
       }
     }
 
+    // Sunless Thicket Secret Bark Wall
+    if (!this.save.secretBarkBroken && isHeavy && !p.attackHitIds.has('secret_bark_wall')) {
+      const wallX = SECRET_BARK_WALL_COL * ts;
+      const wallY = 16 * ts;
+      if (wallX < hitX + reach && wallX + ts > hitX && wallY < hitY + hitH && wallY + 6 * ts > hitY) {
+        p.attackHitIds.add('secret_bark_wall');
+        this.save.secretBarkBroken = true;
+        for (let ty = 16; ty <= 21; ty++) {
+          this.map.tiles[ty * this.map.width + SECRET_BARK_WALL_COL] = 0;
+        }
+        soundEngine.playHit(true);
+        this.trauma = 0.42;
+        this.spawnBurst(wallX + 16, 19 * ts, 22, '#65a30d', 210, -70);
+        this.spawnFloatNumber(wallX + 16, 17 * ts, 'BARK SHATTERED!', '#84cc16', 1.15);
+        this.showToast('Secret Thicket Alcove Revealed!');
+        this.persistSave();
+        this.callbacks.onSaveChanged({ ...this.save });
+      }
+    }
+
     // Also allow melee strike to light nearby Crypt Seal Rune Pedestal
     if (!p.attackHitIds.has('rune_strike')) {
       for (const prop of this.props) {
@@ -2794,7 +3652,9 @@ export class AshenEngine {
           continue;
         }
 
-        const mult = isHeavy ? COMBAT.heavyDamageMult : COMBAT.lightDamageMult[p.comboStep];
+        const weakMult = enemy.weakPointExposedTimer > 0 ? 1.35 : 1;
+        const riposteMult = enemy.aiState === 'stunned' ? this.stats.riposteBonus : 1;
+        const mult = (isHeavy ? COMBAT.heavyDamageMult : COMBAT.lightDamageMult[p.comboStep]) * weakMult * riposteMult;
         const res = calculateAttackDamage({
           baseDamage: this.stats.baseDamage,
           attackMultiplier: mult,
@@ -2843,7 +3703,14 @@ export class AshenEngine {
     const isStationary = enemy.type === 'dummy' || enemy.type === 'target' || enemy.type === 'construct';
     enemy.vx = isStationary
       ? 0
-      : knockDir * (enemy.type === 'boss' || enemy.type === 'warden' || enemy.type === 'captain' ? knockForce * 0.35 : knockForce);
+      : knockDir *
+        (enemy.type === 'boss' ||
+        enemy.type === 'warden' ||
+        enemy.type === 'captain' ||
+        enemy.type === 'root_saint' ||
+        enemy.type === 'root_horror'
+          ? knockForce * 0.32
+          : knockForce);
 
     if (
       enemy.id === 'tut_dummy' &&
@@ -2857,10 +3724,28 @@ export class AshenEngine {
       }
     }
 
-    if (guardBreak && enemy.shieldedFront && enemy.aiState !== 'stunned') {
-      enemy.aiState = 'stunned';
-      enemy.stateTimer = 1.4;
-      this.spawnFloatNumber(enemy.x + enemy.w * 0.5, enemy.y - 22, 'GUARD BREAK', '#fbbf24', 0.95);
+    if (guardBreak && enemy.shieldedFront) {
+      const impact = applyShieldImpact(enemy.shieldCracks, enemy.poiseHits, true, this.save.guardBreakHintSeen);
+      enemy.shieldCracks = impact.shieldCracks;
+      enemy.poiseHits = impact.poiseHits;
+      if (impact.justCracked) soundEngine.playShieldCrack();
+      if (impact.showFirstCrackHint) {
+        this.save.guardBreakHintSeen = true;
+        this.persistSave();
+        this.callbacks.onSaveChanged({ ...this.save });
+        this.showToast('Guard broken — strike now.');
+      }
+      if (enemy.aiState !== 'stunned') {
+        enemy.aiState = 'stunned';
+        enemy.stateTimer = impact.triggeredStagger ? 1.8 : 1.4;
+        this.spawnFloatNumber(enemy.x + enemy.w * 0.5, enemy.y - 22, 'GUARD BREAK', '#fbbf24', 0.95);
+      }
+    }
+
+    // Mercy Practice Dummy in Village Training Yard
+    if (enemy.id === 'village_mercy_dummy' && enemy.hp <= enemy.maxHp * 0.25 && enemy.aiState !== 'kneeling') {
+      this.openBossMercyChoice(enemy, 'practice');
+      return;
     }
 
     const weapon = ITEM_CATALOG[this.save.equippedWeaponId];
@@ -2883,11 +3768,12 @@ export class AshenEngine {
     this.spawnBurst(enemy.x + enemy.w * 0.5, enemy.y + enemy.h * 0.45, isCrit ? 18 : 10, isCrit ? '#fbbf24' : '#f97316', 200, -50);
 
     if (this.save.settings.damageNumbers) {
+      const label = enemy.weakPointExposedTimer > 0 ? `${damage} WEAK PT!` : isCrit ? `${damage}!` : `${damage}`;
       this.spawnFloatNumber(
         enemy.x + enemy.w * 0.5,
         enemy.y - 4,
-        isCrit ? `${damage}!` : `${damage}`,
-        isCrit ? '#fbbf24' : '#f8fafc',
+        label,
+        enemy.weakPointExposedTimer > 0 ? '#5eead4' : isCrit ? '#fbbf24' : '#f8fafc',
         isCrit ? 1.25 : 1.0
       );
     }
@@ -2926,6 +3812,12 @@ export class AshenEngine {
       };
     }
 
+    // Ashbound Captain Spare/Defeat/Absorb prompt below 15% HP
+    if (enemy.type === 'captain' && isLowHpMercyThreshold(enemy.hp, enemy.maxHp) && enemy.aiState !== 'kneeling') {
+      this.openBossMercyChoice(enemy, 'captain');
+      return;
+    }
+
     // Crypt Warden Phase 2 + Hold Brace QTE
     if (enemy.type === 'warden' && !enemy.triggeredPhase2 && enemy.hp > 0 && enemy.hp <= enemy.maxHp * 0.55) {
       enemy.triggeredPhase2 = true;
@@ -2953,6 +3845,49 @@ export class AshenEngine {
             this.player.hp = Math.max(10, this.player.hp - 18);
             soundEngine.playPlayerHurt();
             this.showToast('Staggered by Crypt Tremor (-18 HP)');
+          }
+        },
+      };
+    }
+
+    // Rootbound Saint Summon + Phase 2 Root Snare QTE
+    if (enemy.type === 'root_saint' && !this.saintSummonedWraith && enemy.hp > 0 && enemy.hp <= enemy.maxHp * 0.75) {
+      this.saintSummonedWraith = true;
+      const sx = clamp(enemy.x - 110, 882 * this.map.tileSize, 912 * this.map.tileSize);
+      this.enemies.push(
+        this.makeEnemy('saint_wraith_summon', 'vine_wraith', sx, 19 * this.map.tileSize, 882 * this.map.tileSize, 914 * this.map.tileSize, 62, 'Heart-Root Wraith')
+      );
+      this.showToast('The Rootbound Saint Summons a Vine Wraith!');
+    }
+    if (enemy.type === 'root_saint' && !enemy.triggeredPhase2 && enemy.hp > 0 && enemy.hp <= enemy.maxHp * 0.55) {
+      enemy.triggeredPhase2 = true;
+      enemy.phase = 2;
+      enemy.aiState = 'stunned';
+      enemy.stateTimer = 1.0;
+      this.timeScale = 0.16;
+      const lKey = formatKeyLabel(this.save.settings.keyBindings.lightAttack);
+      const iKey = formatKeyLabel(this.save.settings.keyBindings.interact);
+      this.activeQte = {
+        id: 'saint_root_qte',
+        kind: 'mash',
+        title: 'Heart-Root Snare!',
+        prompt: `Tap [${lKey}] or [${iKey}] rapidly to sever the binding roots!`,
+        duration: 2.5,
+        elapsed: 0,
+        progress: 0.12,
+        sweetSpotStart: 0.95,
+        sweetSpotEnd: 1.0,
+        onResolve: (mashed) => {
+          if (mashed) {
+            soundEngine.playParryClang();
+            enemy.aiState = 'stunned';
+            enemy.stateTimer = 1.6;
+            enemy.weakPointExposedTimer = 2.0;
+            this.showToast('Heart-Root Snare Severed · Strike His Exposed Core!');
+          } else {
+            this.player.hp = Math.max(10, this.player.hp - 18);
+            soundEngine.playPlayerHurt();
+            this.showToast('Bruised by Thorns (-18 HP) · Saint Enters Phase II!');
           }
         },
       };
@@ -3025,6 +3960,11 @@ export class AshenEngine {
       return;
     }
 
+    if (enemy.type === 'root_saint' && enemy.hp <= enemy.maxHp * 0.12 && enemy.aiState !== 'kneeling') {
+      this.openBossMercyChoice(enemy, 'saint');
+      return;
+    }
+
     if (enemy.hp <= 0 && enemy.aiState !== 'dead' && enemy.aiState !== 'kneeling') {
       if (enemy.type === 'captain') {
         this.openBossMercyChoice(enemy, 'captain');
@@ -3032,6 +3972,8 @@ export class AshenEngine {
         this.openBossMercyChoice(enemy, 'warden');
       } else if (enemy.type === 'boss') {
         this.openBossMercyChoice(enemy, 'vaelkor');
+      } else if (enemy.type === 'root_saint') {
+        this.openBossMercyChoice(enemy, 'saint');
       } else {
         this.killEnemy(enemy);
       }
@@ -3045,6 +3987,11 @@ export class AshenEngine {
     enemy.vx = (enemy.x - this.player.x >= 0 ? 1 : -1) * 140;
     enemy.vy = -180;
     this.enemiesSlain += 1;
+
+    if (recordBestiaryResolution(this.save, enemy.type)) {
+      this.persistSave();
+      this.callbacks.onSaveChanged({ ...this.save });
+    }
 
     const gain = Math.round(
       enemy.soulsReward * DIFFICULTY_MODIFIERS[this.save.settings.difficulty].soulsGain
@@ -3084,10 +4031,22 @@ export class AshenEngine {
       this.spawnFloatNumber(p.x + p.w * 0.5, p.y - 16, 'PARRY!', '#38bdf8', 1.3);
 
       for (const e of this.enemies) {
-        if (e.aiState !== 'dead' && e.aiState !== 'spared' && e.aiState !== 'kneeling' && Math.abs(e.x - p.x) < 110) {
+        if (e.aiState !== 'dead' && e.aiState !== 'spared' && e.aiState !== 'kneeling' && Math.abs(e.x - p.x) < 115) {
           e.aiState = 'stunned';
           e.stateTimer = 1.8;
           e.vx = Math.sign(e.x - p.x) * 140;
+          if (e.shieldedFront) {
+            const impact = applyShieldImpact(e.shieldCracks, e.poiseHits, true, this.save.guardBreakHintSeen);
+            e.shieldCracks = impact.shieldCracks;
+            e.poiseHits = impact.poiseHits;
+            if (impact.justCracked) soundEngine.playShieldCrack();
+            if (impact.showFirstCrackHint) {
+              this.save.guardBreakHintSeen = true;
+              this.persistSave();
+              this.callbacks.onSaveChanged({ ...this.save });
+              this.showToast('Guard broken — strike now.');
+            }
+          }
         }
       }
       if (this.save.tutorialStep === 'parry_construct') {
@@ -3158,6 +4117,7 @@ export class AshenEngine {
         e.type !== 'boss' &&
         e.type !== 'warden' &&
         e.type !== 'captain' &&
+        e.type !== 'root_saint' &&
         (e.aiState === 'windup' || e.aiState === 'attack')
       ) {
         activeAttackers++;
@@ -3168,6 +4128,7 @@ export class AshenEngine {
       const e = this.enemies[i];
       e.hitFlashTimer = Math.max(0, e.hitFlashTimer - dt);
       e.attackCooldown = Math.max(0, e.attackCooldown - dt);
+      e.weakPointExposedTimer = Math.max(0, e.weakPointExposedTimer - dt);
 
       if (e.aiState === 'spared') {
         e.koTimer += dt;
@@ -3188,10 +4149,15 @@ export class AshenEngine {
         if (tick.damageDealt > 0) {
           e.hp -= tick.damageDealt;
           this.spawnFloatNumber(e.x + e.w * 0.5, e.y - 6, `${tick.damageDealt}`, '#fb923c', 0.85);
+          if (e.type === 'captain' && isLowHpMercyThreshold(e.hp, e.maxHp)) {
+            this.openBossMercyChoice(e, 'captain');
+            continue;
+          }
           if (e.hp <= 0) {
             if (e.type === 'captain') this.openBossMercyChoice(e, 'captain');
             else if (e.type === 'warden') this.openBossMercyChoice(e, 'warden');
             else if (e.type === 'boss') this.openBossMercyChoice(e, 'vaelkor');
+            else if (e.type === 'root_saint') this.openBossMercyChoice(e, 'saint');
             else this.killEnemy(e);
             continue;
           }
@@ -3214,6 +4180,13 @@ export class AshenEngine {
       const dx = pcx - ecx;
       const dist = Math.hypot(dx, pcy - ecy);
 
+      if (dist < 440) {
+        if (recordBestiarySighting(this.save, e.type)) {
+          this.persistSave();
+          this.callbacks.onSaveChanged({ ...this.save });
+        }
+      }
+
       if (e.aiState === 'stunned') {
         e.stateTimer -= dt;
         e.vx *= Math.pow(0.05, dt);
@@ -3224,7 +4197,7 @@ export class AshenEngine {
       } else if (e.aiState === 'windup') {
         e.stateTimer -= dt;
         e.vx *= Math.pow(0.02, dt);
-        if (e.type === 'archer') {
+        if (e.type === 'archer' || e.type === 'sporecaster' || e.type === 'vine_wraith') {
           e.aimAngle = Math.atan2(pcy - (e.y + 16), pcx - ecx);
           e.facing = dx >= 0 ? 1 : -1;
         }
@@ -3238,7 +4211,7 @@ export class AshenEngine {
         this.checkEnemyActiveHitbox(e);
         if (e.stateTimer <= 0) {
           e.aiState = 'recover';
-          e.stateTimer = e.type === 'boss' ? (e.phase >= 2 ? 0.35 : 0.55) : 0.45;
+          e.stateTimer = e.type === 'boss' || e.type === 'root_saint' ? (e.phase >= 2 ? 0.38 : 0.58) : e.type === 'root_horror' ? 0.85 : 0.45;
         }
       } else if (e.aiState === 'recover') {
         e.stateTimer -= dt;
@@ -3253,12 +4226,16 @@ export class AshenEngine {
       }
 
       const prevEnemyX = e.x;
-      e.vy = Math.min(PHYSICS.maxFallSpeed, e.vy + PHYSICS.gravity * dt);
+      if (e.type === 'vine_wraith') {
+        e.vy = Math.sin(this.worldTime * 3.4 + i) * 18;
+      } else {
+        e.vy = Math.min(PHYSICS.maxFallSpeed, e.vy + PHYSICS.gravity * dt);
+      }
       const col = resolveTileCollision(this.map, { x: e.x, y: e.y, w: e.w, h: e.h }, e.vx, e.vy, dt);
       e.x = col.x;
       e.y = col.y;
       e.vx = col.vx;
-      e.vy = col.vy;
+      e.vy = e.type === 'vine_wraith' ? e.vy : col.vy;
       e.grounded = col.grounded;
 
       // Prevent enemies from walking through closed tutorial rune barriers (e.g., Frail Ash Hollows before final_skirmish)
@@ -3284,11 +4261,13 @@ export class AshenEngine {
       }
 
       if (e.type === 'captain') {
-        e.x = clamp(e.x, 433 * this.map.tileSize, 461 * this.map.tileSize);
+        e.x = clamp(e.x, 433 * ts, 461 * ts);
       } else if (e.type === 'warden') {
-        e.x = clamp(e.x, 540 * this.map.tileSize, 571 * this.map.tileSize);
+        e.x = clamp(e.x, 540 * ts, 571 * ts);
       } else if (e.type === 'boss') {
-        e.x = clamp(e.x, 576 * this.map.tileSize, 616 * this.map.tileSize);
+        e.x = clamp(e.x, 576 * ts, 616 * ts);
+      } else if (e.type === 'root_saint') {
+        e.x = clamp(e.x, 880 * ts, 915 * ts);
       }
     }
   }
@@ -3321,9 +4300,9 @@ export class AshenEngine {
       return;
     }
 
-    if (e.type === 'ambusher' && e.aiState === 'ambush_wait') {
+    if ((e.type === 'ambusher' || e.type === 'forest_stalker') && e.aiState === 'ambush_wait') {
       e.vx = 0;
-      if (dist < 220) {
+      if (dist < 230) {
         e.facing = dx >= 0 ? 1 : -1;
         e.aiState = 'windup';
         e.attackKind = 'lunge';
@@ -3339,11 +4318,17 @@ export class AshenEngine {
       !this.save.tutorialCompleted &&
       !isTutorialStepAtOrPast(this.save.tutorialStep, 'final_skirmish');
 
-    const aggroRange = e.type === 'boss' ? 920 : e.type === 'warden' || e.type === 'captain' ? 500 : 380;
+    const aggroRange =
+      e.type === 'boss' || e.type === 'root_saint'
+        ? 920
+        : e.type === 'warden' || e.type === 'captain' || e.type === 'root_horror'
+        ? 500
+        : 390;
 
     if (blockedTutorialHollow || dist > aggroRange) {
       e.aiState = 'patrol';
-      const spd = e.type === 'hollow' || e.type === 'ambusher' ? 55 : 42;
+      const spd =
+        e.type === 'hollow' || e.type === 'ambusher' || e.type === 'forest_stalker' ? 56 : 42;
       e.vx = e.patrolDir * spd;
       e.facing = e.patrolDir;
       if (e.x <= e.patrolMinX) e.patrolDir = 1;
@@ -3353,25 +4338,40 @@ export class AshenEngine {
 
     e.facing = dx >= 0 ? 1 : -1;
 
-    if (e.type === 'archer') {
+    if (e.type === 'archer' || e.type === 'sporecaster') {
       if (Math.abs(dx) < 150) {
-        e.vx = -e.facing * 110;
-      } else if (Math.abs(dx) > 310) {
-        e.vx = e.facing * 95;
+        e.vx = -e.facing * 105;
+      } else if (Math.abs(dx) > 315) {
+        e.vx = e.facing * 92;
       } else {
         e.vx = 0;
         if (e.attackCooldown <= 0 && activeAttackers < 2) {
           claimToken();
           e.aiState = 'windup';
-          e.attackKind = 'shoot';
+          e.attackKind = e.type === 'sporecaster' ? 'spore' : 'shoot';
           e.parryable = false;
-          e.stateTimer = 0.62;
+          e.stateTimer = 0.64;
           soundEngine.playTelegraph();
         }
       }
-    } else if (e.type === 'hollow' || e.type === 'ambusher') {
-      if (Math.abs(dx) > 50) {
-        e.vx = e.facing * (e.type === 'ambusher' ? 165 : 145);
+    } else if (e.type === 'vine_wraith') {
+      if (Math.abs(dx) > 220) {
+        e.vx = e.facing * 130;
+      } else if (Math.abs(dx) < 90) {
+        e.vx = -e.facing * 115;
+      } else if (e.attackCooldown <= 0 && activeAttackers < 2) {
+        claimToken();
+        e.aiState = 'windup';
+        e.attackKind = 'phase_dart';
+        e.parryable = true;
+        e.stateTimer = 0.56;
+        soundEngine.playTelegraph();
+      } else {
+        e.vx = e.facing * 45;
+      }
+    } else if (e.type === 'hollow' || e.type === 'ambusher' || e.type === 'forest_stalker') {
+      if (Math.abs(dx) > 54) {
+        e.vx = e.facing * (e.type === 'forest_stalker' ? 180 : e.type === 'ambusher' ? 165 : 145);
       } else if (e.attackCooldown <= 0 && activeAttackers < 2) {
         claimToken();
         e.aiState = 'windup';
@@ -3382,18 +4382,33 @@ export class AshenEngine {
       } else {
         e.vx = 0;
       }
-    } else if (e.type === 'shieldbearer' || e.type === 'elite') {
-      if (Math.abs(dx) > 60) {
-        e.vx = e.facing * (e.type === 'elite' ? 92 : 78);
+    } else if (e.type === 'shieldbearer' || e.type === 'elite' || e.type === 'thorn_sentinel') {
+      if (Math.abs(dx) > 64) {
+        e.vx = e.facing * (e.type === 'elite' ? 92 : 80);
       } else if (e.attackCooldown <= 0 && activeAttackers < 2) {
         claimToken();
         e.aiState = 'windup';
-        e.attackKind = e.type === 'elite' && Math.random() < 0.38 ? 'slam' : 'cleave';
+        e.attackKind =
+          (e.type === 'elite' || e.type === 'thorn_sentinel') && Math.random() < 0.38
+            ? 'slam'
+            : 'cleave';
         e.parryable = e.attackKind === 'cleave';
         e.stateTimer = 0.54;
         soundEngine.playTelegraph();
       } else {
         e.vx = 0;
+      }
+    } else if (e.type === 'root_horror') {
+      if (Math.abs(dx) > 105) {
+        e.vx = e.facing * 98;
+      } else if (e.attackCooldown <= 0) {
+        e.aiState = 'windup';
+        e.attackKind = Math.random() < 0.5 ? 'slam' : 'root_spear';
+        e.parryable = false;
+        e.stateTimer = 0.62;
+        soundEngine.playTelegraph();
+      } else {
+        e.vx = e.facing * 42;
       }
     } else if (e.type === 'captain') {
       if (Math.abs(dx) > 95) {
@@ -3430,6 +4445,34 @@ export class AshenEngine {
         soundEngine.playTelegraph();
       } else {
         e.vx = 0;
+      }
+    } else if (e.type === 'root_saint') {
+      if (!this.saintArenaActive) {
+        e.vx = 0;
+        return;
+      }
+      const moveSpeed = e.phase >= 2 ? 150 : 115;
+      if (Math.abs(dx) > 125 && e.attackCooldown > 0) {
+        e.vx = e.facing * moveSpeed;
+      } else if (e.attackCooldown <= 0) {
+        const roll = Math.random();
+        e.aiState = 'windup';
+        if (roll < 0.36) {
+          e.attackKind = 'vine_sweep';
+          e.parryable = true;
+          e.stateTimer = 0.54;
+        } else if (roll < 0.74) {
+          e.attackKind = 'root_spear';
+          e.parryable = false;
+          e.stateTimer = 0.58;
+        } else {
+          e.attackKind = 'nova';
+          e.parryable = false;
+          e.stateTimer = 0.64;
+        }
+        soundEngine.playTelegraph();
+      } else {
+        e.vx = e.facing * moveSpeed * 0.55;
       }
     } else if (e.type === 'boss') {
       if (!this.bossArenaActive) {
@@ -3476,15 +4519,31 @@ export class AshenEngine {
       const spd = 430;
       this.spawnProjectile(false, ox, oy, Math.cos(e.aimAngle) * spd, Math.sin(e.aimAngle) * spd, 5, 16, '#f87171', 0);
       soundEngine.playSlash(1);
+    } else if (e.attackKind === 'spore') {
+      e.stateTimer = 0.26;
+      e.attackCooldown = 1.75;
+      const ox = e.x + e.w * 0.5;
+      const oy = e.y + 16;
+      const spd = 340;
+      this.spawnProjectile(false, ox, oy, Math.cos(e.aimAngle) * spd, Math.sin(e.aimAngle) * spd, 6, 12, '#4ade80', 0, 28);
+      soundEngine.playSlash(1);
+    } else if (e.attackKind === 'phase_dart') {
+      e.stateTimer = 0.26;
+      e.attackCooldown = 1.55;
+      const ox = e.x + e.w * 0.5;
+      const oy = e.y + 16;
+      const spd = 400;
+      this.spawnProjectile(false, ox, oy, Math.cos(e.aimAngle) * spd, Math.sin(e.aimAngle) * spd, 6, 15, '#5eead4', 0);
+      soundEngine.playSpiritBolt();
     } else if (e.attackKind === 'lunge') {
       e.stateTimer = 0.22;
       e.attackCooldown = 1.15;
-      e.vx = e.facing * 260;
+      e.vx = e.facing * (e.type === 'forest_stalker' ? 290 : 260);
       soundEngine.playSlash(0);
-    } else if (e.attackKind === 'melee' || e.attackKind === 'cleave') {
-      e.stateTimer = 0.24;
-      e.attackCooldown = e.type === 'construct' ? 1.85 : 1.3;
-      e.vx = e.type === 'construct' ? 0 : e.facing * 150;
+    } else if (e.attackKind === 'melee' || e.attackKind === 'cleave' || e.attackKind === 'vine_sweep') {
+      e.stateTimer = 0.26;
+      e.attackCooldown = e.type === 'construct' ? 1.85 : e.type === 'root_saint' ? 1.25 : 1.3;
+      e.vx = e.type === 'construct' ? 0 : e.facing * (e.type === 'root_saint' ? 230 : 150);
       soundEngine.playHeavySlash();
     } else if (e.attackKind === 'grab') {
       e.stateTimer = 0.28;
@@ -3496,28 +4555,46 @@ export class AshenEngine {
       e.attackCooldown = e.type === 'boss' ? (e.phase >= 2 ? 0.9 : 1.25) : 1.35;
       e.vx = e.facing * (e.type === 'boss' ? 420 : 320);
       soundEngine.playHeavySlash();
+    } else if (e.attackKind === 'root_spear') {
+      e.stateTimer = 0.34;
+      e.attackCooldown = e.type === 'root_saint' ? 1.35 : 1.75;
+      e.weakPointExposedTimer = 1.7;
+      this.trauma = Math.min(1, this.trauma + 0.3);
+      soundEngine.playHit(true);
+      const cx = e.x + e.w * 0.5;
+      const gy = e.y + e.h - 34;
+      this.spawnWave(cx, gy, e.facing * 240, 22, 34, 20, 1.0, '#65a30d', false, 18);
+      if (e.type === 'root_saint') {
+        this.spawnWave(cx, gy, -e.facing * 220, 22, 34, 18, 0.95, '#4ade80', false, 18);
+      }
+      this.spawnBurst(cx, e.y + e.h, 16, '#84cc16', 180, -80);
     } else if (e.attackKind === 'slam') {
       e.stateTimer = 0.3;
       e.attackCooldown = 1.7;
+      if (e.type === 'root_horror') e.weakPointExposedTimer = 1.7;
       this.trauma = Math.min(1, this.trauma + 0.35);
       soundEngine.playHit(true);
       const cx = e.x + e.w * 0.5;
       const gy = e.y + e.h - 32;
-      this.spawnWave(cx, gy, e.facing * 260, 22, 32, 22, 0.9, '#ef4444', false);
+      const color = e.type === 'thorn_sentinel' || e.type === 'root_horror' ? '#84cc16' : '#ef4444';
+      this.spawnWave(cx, gy, e.facing * 260, 22, 32, 22, 0.9, color, false);
       if (e.phase >= 2) {
         this.spawnWave(cx, gy, -e.facing * 220, 22, 32, 18, 0.8, '#fb923c', false);
       }
-      this.spawnBurst(cx, e.y + e.h, 16, '#f97316', 180, -80);
+      this.spawnBurst(cx, e.y + e.h, 16, color, 180, -80);
     } else if (e.attackKind === 'nova') {
       e.stateTimer = 0.32;
       e.attackCooldown = e.phase >= 2 ? 1.05 : 1.45;
+      if (e.type === 'root_saint') e.weakPointExposedTimer = 1.9;
       this.trauma = Math.min(1, this.trauma + 0.4);
       soundEngine.playUltimate();
       const cx = e.x + e.w * 0.5;
       const gy = e.y + e.h - 36;
-      this.spawnWave(cx, gy, -290, 24, 36, 26, 1.1, '#ef4444', false);
-      this.spawnWave(cx, gy, 290, 24, 36, 26, 1.1, '#ef4444', false);
-      this.spawnBurst(cx, e.y + e.h * 0.5, 22, '#f97316', 250, -70);
+      const isSaint = e.type === 'root_saint';
+      const waveCol = isSaint ? '#4ade80' : '#ef4444';
+      this.spawnWave(cx, gy, -290, 24, 36, isSaint ? 22 : 26, 1.1, waveCol, false, isSaint ? 22 : 0);
+      this.spawnWave(cx, gy, 290, 24, 36, isSaint ? 22 : 26, 1.1, waveCol, false, isSaint ? 22 : 0);
+      this.spawnBurst(cx, e.y + e.h * 0.5, 22, isSaint ? '#5eead4' : '#f97316', 250, -70);
     } else if (e.attackKind === 'plunge') {
       e.stateTimer = 0.45;
       e.attackCooldown = 1.2;
@@ -3531,14 +4608,21 @@ export class AshenEngine {
   }
 
   private checkEnemyActiveHitbox(e: EnemySim): void {
-    if (e.hasHitPlayerThisSwing || e.attackKind === 'shoot') return;
+    if (
+      e.hasHitPlayerThisSwing ||
+      e.attackKind === 'shoot' ||
+      e.attackKind === 'spore' ||
+      e.attackKind === 'phase_dart'
+    ) {
+      return;
+    }
     const p = this.player;
     const reach =
-      e.type === 'boss'
+      e.type === 'boss' || e.type === 'root_saint'
         ? 36
         : e.type === 'construct'
         ? 68
-        : e.type === 'warden' || e.type === 'captain'
+        : e.type === 'warden' || e.type === 'captain' || e.type === 'root_horror'
         ? 30
         : 18;
     const ex1 = e.x - (e.facing < 0 ? reach : 0);
@@ -3548,13 +4632,13 @@ export class AshenEngine {
       const isGrab = e.attackKind === 'grab';
       const dmg = isGrab
         ? 28
-        : e.type === 'boss'
-        ? 28
-        : e.type === 'warden'
+        : e.type === 'boss' || e.type === 'root_saint'
+        ? 26
+        : e.type === 'warden' || e.type === 'root_horror'
         ? 24
         : e.type === 'captain' || e.type === 'elite'
         ? 21
-        : e.type === 'shieldbearer'
+        : e.type === 'shieldbearer' || e.type === 'thorn_sentinel'
         ? 20
         : 15;
       this.damagePlayer(dmg, e.x + e.w * 0.5, e.parryable, isGrab);
@@ -3576,7 +4660,7 @@ export class AshenEngine {
       const tx = Math.floor(pr.x / this.map.tileSize);
       const ty = Math.floor(pr.y / this.map.tileSize);
       const tile = this.map.tiles[ty * this.map.width + tx] ?? 1;
-      if (tile === 1 || tile === 3) {
+      if (tile === 1 || tile === 3 || tile === 5) {
         pr.active = false;
         this.spawnBurst(pr.x, pr.y, 5, pr.color, 90, 0);
         continue;
@@ -3605,6 +4689,15 @@ export class AshenEngine {
         ) {
           pr.active = false;
           this.damagePlayer(pr.damage, pr.x, true);
+          if (pr.poisonAmount && pr.poisonAmount > 0 && p.iframeTimer > 0) {
+            const hasPoison = p.statuses.some((s) => s.type === 'poison');
+            const exp = applyPoisonExposure(p.poisonBuildup, hasPoison, pr.poisonAmount, this.stats.poisonResist);
+            p.poisonBuildup = exp.buildup;
+            if (exp.justTriggered) {
+              p.statuses.push({ type: 'poison', remaining: 8.5, tickTimer: 0, potency: 4 });
+              this.spawnFloatNumber(p.x + p.w * 0.5, p.y - 16, 'POISONED!', '#4ade80', 1.1);
+            }
+          }
         }
       }
     }
@@ -3637,6 +4730,15 @@ export class AshenEngine {
           } else {
             w.active = false;
             this.damagePlayer(w.damage, w.x + w.w * 0.5, false);
+            if (w.poisonAmount && w.poisonAmount > 0) {
+              const hasPoison = p.statuses.some((s) => s.type === 'poison');
+              const exp = applyPoisonExposure(p.poisonBuildup, hasPoison, w.poisonAmount, this.stats.poisonResist);
+              p.poisonBuildup = exp.buildup;
+              if (exp.justTriggered) {
+                p.statuses.push({ type: 'poison', remaining: 8.5, tickTimer: 0, potency: 4 });
+                this.spawnFloatNumber(p.x + p.w * 0.5, p.y - 16, 'POISONED!', '#4ade80', 1.1);
+              }
+            }
           }
         }
       } else {
@@ -3715,7 +4817,8 @@ export class AshenEngine {
     radius: number,
     damage: number,
     color: string,
-    burnDuration: number
+    burnDuration: number,
+    poisonAmount = 0
   ): void {
     const slot = this.projectiles.find((p) => !p.active);
     if (!slot) return;
@@ -3730,6 +4833,7 @@ export class AshenEngine {
     slot.life = 1.6;
     slot.color = color;
     slot.burnDuration = burnDuration;
+    slot.poisonAmount = poisonAmount;
   }
 
   private spawnWave(
@@ -3741,7 +4845,8 @@ export class AshenEngine {
     damage: number,
     life: number,
     color: string,
-    fromPlayer: boolean
+    fromPlayer: boolean,
+    poisonAmount = 0
   ): void {
     const slot = this.waves.find((wv) => !wv.active);
     if (!slot) return;
@@ -3756,6 +4861,7 @@ export class AshenEngine {
     slot.maxLife = life;
     slot.color = color;
     slot.fromPlayer = fromPlayer;
+    slot.poisonAmount = poisonAmount;
   }
 
   private spawnFloatNumber(x: number, y: number, text: string, color: string, scale = 1): void {
@@ -3826,7 +4932,14 @@ export class AshenEngine {
     const pcx = p.x + p.w * 0.5;
     const pby = p.y + p.h;
     for (const prop of this.props) {
-      if (prop.kind === 'torch' || prop.kind === 'arrow' || prop.kind === 'cracked_stone' || prop.kind === 'celestial_well') {
+      if (
+        prop.kind === 'torch' ||
+        prop.kind === 'arrow' ||
+        prop.kind === 'cracked_stone' ||
+        prop.kind === 'celestial_well' ||
+        prop.kind === 'spirit_anchor' ||
+        prop.kind === 'bark_wall'
+      ) {
         continue;
       }
       if ((prop.kind === 'lore' || prop.kind === 'chest') && prop.itemId && this.save.unlockedItemIds.includes(prop.itemId)) {
@@ -3834,13 +4947,19 @@ export class AshenEngine {
       }
       if (prop.id === 'shortcut_lever' && this.save.shortcutOpen) continue;
       if (prop.id === 'awakening_lever' && this.save.awakeningGateOpen) continue;
+      if (prop.id === 'forest_shortcut_lever' && this.save.forestShortcutOpen) continue;
+      if (prop.id === 'village_north_gate_portal' && !this.save.villageNorthGateOpen) continue;
+      if (prop.id === 'forest_shortcut_portal' && !this.save.forestShortcutOpen) continue;
       if (prop.kind === 'brazier' && this.save.litBraziers.includes(prop.id)) continue;
       if (prop.kind === 'rune_pedestal' && this.save.cryptRunesLit.includes(prop.id)) continue;
+      if (prop.kind === 'antidote_cache' && this.usedAntidoteCaches.has(prop.id)) continue;
+      if (prop.kind === 'glowcap' && this.save.collectedGlowcaps.includes(prop.id)) continue;
+      if (prop.kind === 'totem' && this.save.cleansedTotems.includes(prop.id)) continue;
       if (prop.id === 'npc_villager_bran' && this.save.rescuedVillagers.includes('bran')) continue;
       if (prop.id === 'npc_villager_lyra' && this.save.rescuedVillagers.includes('lyra')) continue;
 
       if (Math.abs(prop.x - pcx) < 52 && Math.abs(prop.y - pby) < 62) {
-        const keyLabel = this.save.settings.keyBindings.interact.replace('Key', '');
+        const keyLabel = formatKeyLabel(this.save.settings.keyBindings.interact);
         if (prop.kind === 'shrine') {
           return {
             prop,
@@ -3861,6 +4980,11 @@ export class AshenEngine {
         if (prop.kind === 'brazier') return { prop, prompt: `[${keyLabel}] Kindle ${prop.label ?? 'Beacon Brazier'}` };
         if (prop.kind === 'rune_pedestal') return { prop, prompt: `[${keyLabel}] Attune ${prop.label ?? 'Seal Rune'}` };
         if (prop.kind === 'chapel_altar') return { prop, prompt: `[${keyLabel}] Commune at Spirit Altar` };
+        if (prop.kind === 'portal') return { prop, prompt: `[${keyLabel}] ${prop.portalHint ?? prop.label ?? 'Cross Archway'}` };
+        if (prop.kind === 'antidote_cache') return { prop, prompt: `[${keyLabel}] Gather ${prop.label ?? 'Antidote Herbs'}` };
+        if (prop.kind === 'glowcap') return { prop, prompt: `[${keyLabel}] Harvest Blighted Glowcap` };
+        if (prop.kind === 'totem') return { prop, prompt: `[${keyLabel}] Cleanse ${prop.label ?? 'Silent Forest Totem'}` };
+        if (prop.kind === 'sealed_arch') return { prop, prompt: `[${keyLabel}] Inspect Sealed Sky-Archway` };
       }
     }
     return null;
@@ -3904,19 +5028,17 @@ export class AshenEngine {
 
   private getTutorialHintText(roomId: string): string | null {
     const kb = this.save.settings.keyBindings;
-    const key = (code: string) =>
-      code === 'Space'
-        ? 'Space'
-        : code === 'ShiftLeft' || code === 'ShiftRight'
-        ? 'Shift'
-        : code.replace('Key', '');
+    const key = (code: string) => formatKeyLabel(code);
 
     if (this.save.tutorialCompleted) {
+      if (roomId === 'anchor_grotto' && this.save.hasSpiritGrapple && !this.save.anchorGrottoCleared) {
+        return `Anchor Grotto · Jump toward a glowing teal Spirit Anchor and press [${key(kb.grapple)}] to Grapple across`;
+      }
       if (roomId === 'training_grounds') {
         return `Training Grounds · Light [${key(kb.lightAttack)}] · Heavy [${key(kb.heavyAttack)}] · Dash/Sprint [${key(kb.dash)}] · Parry/Guard [${key(kb.parry)}] · Bolt [${key(kb.ranged)}] · Wrath [${key(kb.ultimate)}]`;
       }
       if (roomId === 'village_square') {
-        return `Village Square · Drop down the Well [S+Space] for Hidden Tunnel · Guard by holding [${key(kb.parry)}] · Sprint by holding [${key(kb.dash)}]`;
+        return `Village Square · Drop down the Well [S+${key(kb.jump)}] for Hidden Tunnel · Guard [${key(kb.parry)}] · Mercy Practice Dummy east at Training Yard`;
       }
       return null;
     }
@@ -3974,6 +5096,78 @@ export class AshenEngine {
 
     if (prop.kind === 'shrine') {
       this.restAtShrine(prop.id);
+    } else if (prop.kind === 'portal' && prop.portalTargetX !== undefined && prop.portalTargetY !== undefined) {
+      this.player.x = prop.portalTargetX;
+      this.player.y = prop.portalTargetY;
+      this.player.vx = 0;
+      this.player.vy = 0;
+      this.bossArenaActive = false;
+      this.captainArenaActive = false;
+      this.saintArenaActive = false;
+      this.snapCameraToPlayer();
+      soundEngine.playDash();
+      this.showToast(prop.portalHint ?? 'Crossed Threshold');
+      if (prop.id === 'threshold_return_portal' && !this.save.elderOrenForestSceneSeen) {
+        this.save.villageNorthGateOpen = true;
+        this.save.miraAntidoteUnlocked = true;
+        if (this.save.mainStage === 'return_village_forest') {
+          this.save.mainStage = 'enter_forest';
+        }
+        this.persistSave();
+        this.callbacks.onSaveChanged({ ...this.save });
+        this.openOrenForestWarningDialogue();
+      }
+      this.pushHud(true);
+    } else if (prop.kind === 'antidote_cache') {
+      this.usedAntidoteCaches.add(prop.id);
+      this.save.antidoteCharges = Math.min(4, this.save.antidoteCharges + 2);
+      this.player.statuses = this.player.statuses.filter((s) => s.type !== 'poison');
+      this.player.poisonBuildup = 0;
+      soundEngine.playAntidote();
+      this.spawnBurst(prop.x, prop.y - 14, 14, '#4ade80', 140, -50);
+      this.persistSave();
+      this.callbacks.onSaveChanged({ ...this.save });
+      const aKey = formatKeyLabel(this.save.settings.keyBindings.antidote);
+      this.showToast(`Gathered +2 Antidote Draughts (Press [${aKey}] to purge Poison)`);
+      this.pushHud(true);
+    } else if (prop.kind === 'glowcap') {
+      if (!this.save.collectedGlowcaps.includes(prop.id)) {
+        this.save.collectedGlowcaps.push(prop.id);
+        this.save.ashShards += 35;
+        if (this.save.wrenQuestStage === 'none') {
+          this.save.wrenQuestStage = 'active';
+        }
+        soundEngine.playHeal();
+        this.spawnBurst(prop.x, prop.y - 14, 14, '#38bdf8', 150, -60);
+        this.persistSave();
+        this.callbacks.onSaveChanged({ ...this.save });
+        this.showToast(`Harvested Blighted Glowcap (${this.save.collectedGlowcaps.length}/3)`);
+      }
+    } else if (prop.kind === 'totem') {
+      if (!this.save.cleansedTotems.includes(prop.id)) {
+        this.save.cleansedTotems.push(prop.id);
+        this.adjustResolve(3);
+        this.save.ashShards += 45;
+        if (this.save.veyraQuestStage === 'none') {
+          this.save.veyraQuestStage = 'active';
+        }
+        soundEngine.playShrineRest();
+        this.spawnBurst(prop.x, prop.y - 20, 18, '#5eead4', 170, -70);
+        this.persistSave();
+        this.callbacks.onSaveChanged({ ...this.save });
+        this.showToast(`Forest Totem Cleansed (${this.save.cleansedTotems.length}/3) · +3 Resolve`);
+      }
+    } else if (prop.kind === 'sealed_arch') {
+      this.setScreen('dialogue');
+      this.callbacks.onDialogue({
+        speaker: 'Sealed Sky-Archway',
+        title: 'Ancient Ascent Seal',
+        lines: [
+          'Luminous runes trace an upper canopy path leading far above the Whispering Forest toward spires untouched by ash.',
+          'Its seal refuses to stir during this chapter—only the Rootbound Saint below holds the key to the forest’s heart.',
+        ],
+        choices: [{ label: 'Step Back', actionId: 'close' }],
+      });
     } else if (prop.kind === 'sparring_bell') {
       this.player.hp = this.player.maxHp;
       this.player.stamina = this.player.maxStamina;
@@ -3981,7 +5175,7 @@ export class AshenEngine {
       this.player.ultimate = 100;
       const built = buildAshenVillageMap();
       for (const spawn of built.enemySpawns) {
-        if (!spawn.id.startsWith('tg_') && spawn.id !== 'village_dummy') continue;
+        if (!spawn.id.startsWith('tg_') && spawn.id !== 'village_dummy' && spawn.id !== 'village_mercy_dummy') continue;
         const existing = this.enemies.find((e) => e.id === spawn.id);
         if (existing) {
           existing.hp = existing.maxHp;
@@ -4008,6 +5202,14 @@ export class AshenEngine {
           this.persistSave();
           this.showToast('Pilgrim Gate Opened!');
         }
+      } else if (prop.id === 'forest_shortcut_lever') {
+        this.save.forestShortcutOpen = true;
+        this.save.mainStage = 'complete';
+        this.persistSave();
+        this.callbacks.onSaveChanged({ ...this.save });
+        soundEngine.playVictory();
+        this.trauma = 0.25;
+        this.showToast('Canopy Shortcut Unlocked · Direct Path to Ashen Village!');
       } else {
         this.save.shortcutOpen = true;
         this.persistSave();
@@ -4018,7 +5220,7 @@ export class AshenEngine {
     } else if (prop.kind === 'brazier') {
       if (!this.save.litBraziers.includes(prop.id)) {
         this.save.litBraziers.push(prop.id);
-        this.save.resolve = clamp(this.save.resolve + 3, 0, 100);
+        this.adjustResolve(3);
         this.save.ashShards += 50;
         soundEngine.playShrineRest();
         this.spawnBurst(prop.x, prop.y - 28, 18, '#f97316', 180, -70);
@@ -4084,6 +5286,19 @@ export class AshenEngine {
     }
   }
 
+  private openOrenForestWarningDialogue(): void {
+    this.setScreen('dialogue');
+    this.callbacks.onDialogue({
+      speaker: 'Elder Oren',
+      title: 'The Whispering Forest Awakens',
+      lines: [
+        'With Vaelkor’s vigil ended, the mist beyond our Northern Gate has parted—revealing the Whispering Forest.',
+        'Beware its blighted mires and thorn-clad sentinels. Herbalist Mira has prepared Antidote Draughts beside the North Gate before you step beneath the canopy.',
+      ],
+      choices: [{ label: 'Prepare with Mira & Enter the Forest', actionId: 'oren_forest_warned' }],
+    });
+  }
+
   private handleNpcInteract(npcId: string): void {
     if (npcId === 'npc_oren_tutorial') {
       this.setScreen('dialogue');
@@ -4100,8 +5315,100 @@ export class AshenEngine {
       this.setScreen('vendor');
       this.callbacks.onOpenVendor?.('blacksmith');
     } else if (npcId === 'npc_herbalist') {
+      if (this.save.miraAntidoteUnlocked && !this.save.miraForestWarned) {
+        this.save.miraForestWarned = true;
+        this.persistSave();
+        this.callbacks.onSaveChanged({ ...this.save });
+        this.showToast('Mira: "Carry Antidote Draughts — Poison saps your Crimson Flasks by 40%!"');
+      }
       this.setScreen('vendor');
       this.callbacks.onOpenVendor?.('herbalist');
+    } else if (npcId === 'npc_wren') {
+      this.setScreen('dialogue');
+      if (this.save.wrenQuestStage === 'complete') {
+        this.callbacks.onDialogue({
+          speaker: 'Wanderer Wren',
+          title: 'Moonpool Hollow',
+          lines: [
+            'The Glowcap spores are steadying at last. Watch your footing in the Blighted Mire east of here, sentinel.',
+          ],
+          choices: [{ label: 'Continue', actionId: 'close' }],
+        });
+      } else if (this.save.collectedGlowcaps.length >= 3) {
+        this.callbacks.onDialogue({
+          speaker: 'Wanderer Wren',
+          title: 'Blighted Glowcaps (3/3)',
+          lines: [
+            'You gathered all three luminous Glowcaps! These spores will purge the miasma clinging to our camp.',
+          ],
+          choices: [{ label: 'Deliver 3 Glowcaps (+220 Shards, +2 Antidotes, +6 Resolve)', actionId: 'wren_turnin' }],
+        });
+      } else if (this.save.wrenQuestStage === 'active') {
+        this.callbacks.onDialogue({
+          speaker: 'Wanderer Wren',
+          title: `Blighted Glowcaps (${this.save.collectedGlowcaps.length}/3)`,
+          lines: [
+            'Three Blighted Glowcaps still grow across Moonpool Hollow, the Blighted Mire ledges, and Elder Grove Lookout.',
+          ],
+          choices: [{ label: 'Still Searching', actionId: 'close' }],
+        });
+      } else {
+        this.callbacks.onDialogue({
+          speaker: 'Wanderer Wren',
+          title: 'Moonpool Hollow Explorer',
+          lines: [
+            'Even the shallow water here hums with blight. If you can gather 3 Blighted Glowcaps from the high forest boughs, I can distill fresh Antidotes.',
+          ],
+          choices: [
+            { label: 'Accept Quest: Blighted Glowcaps', actionId: 'wren_accept' },
+            { label: 'Later', actionId: 'close' },
+          ],
+        });
+      }
+    } else if (npcId === 'npc_veyra') {
+      this.setScreen('dialogue');
+      if (this.save.veyraQuestStage === 'complete') {
+        this.callbacks.onDialogue({
+          speaker: 'Ranger Veyra',
+          title: 'Elder Grove Lookout',
+          lines: [
+            this.save.heartRootChoice === 'purified'
+              ? 'With every totem cleansed and the Heart-Root purified, silver light returns to these woods.'
+              : 'The forest totems stand silent and clear. Tread carefully near the Heart-Root Arena east.',
+          ],
+          choices: [{ label: 'Continue', actionId: 'close' }],
+        });
+      } else if (this.save.cleansedTotems.length >= 3) {
+        this.callbacks.onDialogue({
+          speaker: 'Ranger Veyra',
+          title: 'Silent Forest Totems (3/3)',
+          lines: [
+            'Every Silent Totem across Sunless Thicket, Elder Grove, and the Canopy is cleansed. Accept my thanks and our rangers’ hoard.',
+          ],
+          choices: [{ label: 'Complete Trial (+260 Shards, +8 Resolve)', actionId: 'veyra_turnin' }],
+        });
+      } else if (this.save.veyraQuestStage === 'active') {
+        this.callbacks.onDialogue({
+          speaker: 'Ranger Veyra',
+          title: `Silent Forest Totems (${this.save.cleansedTotems.length}/3)`,
+          lines: [
+            'Find and cleanse the 3 moss-choked totems hidden inside Sunless Thicket, Elder Grove, and beneath the Canopy.',
+          ],
+          choices: [{ label: 'Keep Hunting', actionId: 'close' }],
+        });
+      } else {
+        this.callbacks.onDialogue({
+          speaker: 'Ranger Veyra',
+          title: 'Keeper of Elder Grove',
+          lines: [
+            'Beyond this overlook waits the Rootbound Saint. Before facing him, cleanse the 3 Silent Forest Totems drawing blight through the roots.',
+          ],
+          choices: [
+            { label: 'Accept Quest: Silent Forest Totems', actionId: 'veyra_accept' },
+            { label: 'Not Now', actionId: 'close' },
+          ],
+        });
+      }
     } else if (npcId === 'npc_villager_bran') {
       this.setScreen('dialogue');
       this.callbacks.onDialogue({
@@ -4131,7 +5438,32 @@ export class AshenEngine {
       });
     } else if (npcId === 'npc_oren') {
       this.setScreen('dialogue');
-      if (this.save.hasVillageSeal && !this.save.sanctumGateOpen) {
+      if (this.save.defeatedBosses.includes('boss_root_saint')) {
+        const saintLine =
+          this.save.heartRootChoice === 'purified'
+            ? 'Gold and silver mist drifts over our Northern Gate—you purified the Heart-Root, and the village breathes easier.'
+            : this.save.heartRootChoice === 'claimed'
+            ? 'A cold emerald pulse lingers on your blade from the Heart-Root. Guard your Resolve lest the forest’s hunger consume you.'
+            : 'The Heart-Root lies severed and quiet. Our scouts may finally chart the Canopy paths in safety.';
+        this.callbacks.onDialogue({
+          speaker: 'Elder Oren',
+          title: "Elder's Hall · Whispering Forest",
+          lines: [saintLine],
+          choices: [{ label: 'Rest Well, Elder', actionId: 'close' }],
+        });
+      } else if (this.save.defeatedBosses.includes('boss_vaelkor') && !this.save.elderOrenForestSceneSeen) {
+        this.openOrenForestWarningDialogue();
+      } else if (this.save.defeatedBosses.includes('boss_vaelkor')) {
+        this.callbacks.onDialogue({
+          speaker: 'Elder Oren',
+          title: "Elder's Hall",
+          lines: [
+            'The Northern Gate beside Mira’s stall leads straight into the Whispering Forest.',
+            'Seek out the Rootbound Saint at Heart-Root Arena—and stock Antidote Draughts from Mira before braving the Blighted Mire.',
+          ],
+          choices: [{ label: 'To Whispering Forest', actionId: 'close' }],
+        });
+      } else if (this.save.hasVillageSeal && !this.save.sanctumGateOpen) {
         this.save.mainStage = 'village_choice';
         this.persistSave();
         this.callbacks.onSaveChanged({ ...this.save });
@@ -4176,6 +5508,20 @@ export class AshenEngine {
           choices: [{ label: 'Accept 80 Ash Shards & Begin Hunt', actionId: 'oren_blessing' }],
         });
       } else {
+        const capOutcome = this.save.bossOutcomes.captain;
+        const capLine =
+          capOutcome === 'spared'
+            ? 'Word reached me you spared Captain Serik. Mercy weakens the Decay’s hold on our minds.'
+            : capOutcome === 'absorbed'
+            ? 'You drew the Captain’s ember into your own blade. Beware what that power asks of your Resolve.'
+            : capOutcome === 'defeated'
+            ? 'You gave the Ashbound Captain a warrior’s end at the Graveyard gate.'
+            : '';
+        if (capOutcome && !this.save.elderOrenCaptainReactionSeen) {
+          this.save.elderOrenCaptainReactionSeen = true;
+          this.persistSave();
+          this.callbacks.onSaveChanged({ ...this.save });
+        }
         this.callbacks.onDialogue({
           speaker: 'Elder Oren',
           title: "Keeper of Elder's Hall",
@@ -4183,9 +5529,7 @@ export class AshenEngine {
             this.save.hasCryptKey
               ? 'You hold the Crypt Key! Unlock the Warden’s Crypt east of the Ashen Graveyard and bring back the Village Seal.'
               : 'Follow the Burning Homes east into Ashen Graveyard. The Ashbound Captain guards the Crypt Key.',
-            this.save.bossOutcomes.captain === 'spared'
-              ? 'Word reached me you spared Captain Serik. Mercy weakens the Decay’s hold on our minds.'
-              : '',
+            capLine,
           ].filter(Boolean),
           choices: [{ label: 'Continue', actionId: 'close' }],
         });
@@ -4208,12 +5552,23 @@ export class AshenEngine {
   }
 
   private updateMusicState(): void {
+    if (this.saintArenaActive) {
+      soundEngine.setMusicIntensity('saint_boss');
+      return;
+    }
     if (this.bossArenaActive || this.captainArenaActive) {
       soundEngine.setMusicIntensity('boss');
       return;
     }
     const p = this.player;
+    const tx = Math.floor((p.x + p.w * 0.5) / this.map.tileSize);
+    const ty = Math.floor((p.y + p.h * 0.5) / this.map.tileSize);
+    const room = getRoomAtTile(tx, ty);
     const nearEnemy = this.enemies.some((e) => e.aiState !== 'dead' && e.aiState !== 'spared' && Math.abs(e.x - p.x) < 360);
+    if (isForestRoom(room.id)) {
+      soundEngine.setMusicIntensity(nearEnemy ? 'forest_combat' : 'forest_ambient');
+      return;
+    }
     soundEngine.setMusicIntensity(nearEnemy ? 'combat' : 'ambient');
   }
 
@@ -4294,8 +5649,9 @@ export class AshenEngine {
     const ty = Math.floor((p.y + p.h * 0.5) / this.map.tileSize);
     const room = getRoomAtTile(tx, ty);
     const interact = this.findNearbyInteractable();
+    const spareKey = formatKeyLabel(this.save.settings.keyBindings.antidote);
     const sparableEnemy = this.findNearbySparableEnemy();
-    const sparePrompt = sparableEnemy ? `[C] Spare ${sparableEnemy.name} (+Resolve)` : null;
+    const sparePrompt = sparableEnemy ? `[${spareKey}] Spare ${sparableEnemy.name} (+Resolve)` : null;
     const tutorialHint = this.getTutorialHintText(room.id);
     const cinematicCaption =
       this.save.tutorialStep === 'intro'
@@ -4308,6 +5664,7 @@ export class AshenEngine {
         e.aiState !== 'spared' &&
         ((e.type === 'boss' && this.bossArenaActive) ||
           (e.type === 'captain' && this.captainArenaActive) ||
+          (e.type === 'root_saint' && this.saintArenaActive) ||
           (e.type === 'warden' && Math.abs(e.x - p.x) < 420))
     );
 
@@ -4329,7 +5686,10 @@ export class AshenEngine {
       minimapEntities.push({
         x: Math.round(e.x / this.map.tileSize),
         y: Math.round(e.y / this.map.tileSize),
-        kind: e.type === 'boss' || e.type === 'warden' || e.type === 'captain' ? 'boss' : 'enemy',
+        kind:
+          e.type === 'boss' || e.type === 'warden' || e.type === 'captain' || e.type === 'root_saint'
+            ? 'boss'
+            : 'enemy',
       });
     }
 
@@ -4337,12 +5697,13 @@ export class AshenEngine {
       .map((v) => (v ? '1' : '0'))
       .join('');
 
+    const isPoisoned = p.statuses.some((s) => s.type === 'poison');
     const mainObjective = getMainObjective(this.save);
     const qteKey = this.activeQte
       ? `${this.activeQte.id}:${Math.round(this.activeQte.progress * 100)}:${Math.round(this.activeQte.elapsed * 10)}`
       : '';
     const srKey = this.spiritRealm
-      ? `${this.spiritRealm.soulHp}:${Math.round(this.spiritRealm.elapsed * 5)}`
+      ? `${this.spiritRealm.context}:${this.spiritRealm.soulHp}:${Math.round(this.spiritRealm.elapsed * 5)}`
       : '';
 
     const hash = [
@@ -4352,10 +5713,17 @@ export class AshenEngine {
       Math.round(p.ultimate),
       p.flasks,
       this.save.tonicCharges,
+      this.save.antidoteCharges,
+      Math.round(p.poisonBuildup),
+      isPoisoned ? '1' : '0',
       this.save.ashShards,
       this.save.droppedShards?.amount ?? 0,
       this.save.level,
       this.save.resolve,
+      this.resolveExpandedTimer > 0 ? '1' : '0',
+      this.save.hasSpiritGrapple ? '1' : '0',
+      Math.round(p.grappleCooldownTimer * 10),
+      this.activeGrappleTarget?.id ?? '',
       this.save.mainStage,
       room.id,
       tx,
@@ -4370,6 +5738,7 @@ export class AshenEngine {
       this.meta.tutorialCompletedOnce ? '1' : '0',
       menusKey,
       cinematicCaption ?? '',
+      this.outcomeScene?.title ?? '',
       activeBoss ? `${activeBoss.id}:${Math.round(activeBoss.hp)}:${activeBoss.phase}:${activeBoss.aiState}` : '',
       this.bossBanner?.name ?? '',
       this.toastMessage ?? '',
@@ -4393,10 +5762,21 @@ export class AshenEngine {
       flasks: p.flasks,
       maxFlasks: p.maxFlasks,
       tonicCharges: this.save.tonicCharges,
+      antidoteCharges: this.save.antidoteCharges,
+      poisonBuildup: Math.round(p.poisonBuildup),
+      isPoisoned,
       ashShards: this.save.ashShards,
       droppedShards: this.save.droppedShards,
       level: this.save.level,
       resolve: this.save.resolve,
+      resolveExpandedTimer: this.resolveExpandedTimer,
+      lastResolveDelta: this.lastResolveDelta,
+      resolveGuideUnlocked: this.save.resolveGuideUnlocked,
+      hasSpiritGrapple: this.save.hasSpiritGrapple,
+      grappleCooldown: Number(p.grappleCooldownTimer.toFixed(2)),
+      grappleMaxCooldown: Number(this.stats.grappleCooldown.toFixed(2)),
+      grappleTargetLabel: this.activeGrappleTarget?.label ?? null,
+      keyBindings: { ...this.save.settings.keyBindings },
       mainObjective,
       zoneName: room.name,
       roomId: room.id,
@@ -4414,6 +5794,7 @@ export class AshenEngine {
       tutorialCompletedOnce: this.meta.tutorialCompletedOnce,
       tutorialMenusVisited: { ...this.save.tutorialMenusVisited },
       cinematicCaption,
+      outcomeScene: this.outcomeScene,
       boss: activeBoss
         ? {
             id: activeBoss.id,
@@ -4421,6 +5802,8 @@ export class AshenEngine {
             subtitle:
               activeBoss.type === 'boss'
                 ? 'Herald of Ash'
+                : activeBoss.type === 'root_saint'
+                ? 'Shepherd of the Heart-Root'
                 : activeBoss.type === 'captain'
                 ? 'Fallen Watchman'
                 : 'Guardian of the Crypt',
@@ -4450,7 +5833,9 @@ export class AshenEngine {
       spiritRealm: this.spiritRealm
         ? {
             active: this.spiritRealm.active,
+            context: this.spiritRealm.context,
             title: this.spiritRealm.title,
+            subtitle: this.spiritRealm.subtitle,
             soulHp: this.spiritRealm.soulHp,
             soulMaxHp: this.spiritRealm.soulMaxHp,
             timeRemaining: Math.max(0, this.spiritRealm.duration - this.spiritRealm.elapsed),
@@ -4470,8 +5855,12 @@ export class AshenEngine {
       hasVillageSeal: this.save.hasVillageSeal,
       cryptPuzzleSolved: this.save.cryptPuzzleSolved,
       sanctumGateOpen: this.save.sanctumGateOpen,
+      villageNorthGateOpen: this.save.villageNorthGateOpen,
+      forestShortcutOpen: this.save.forestShortcutOpen,
       wardenDefeated: this.save.defeatedBosses.includes('warden_miniboss'),
       bossDefeated: this.save.defeatedBosses.includes('boss_vaelkor'),
+      saintDefeated: this.save.defeatedBosses.includes('boss_root_saint'),
+      heartRootChoice: this.save.heartRootChoice,
     });
   }
 }
