@@ -16,6 +16,18 @@ import type { HeartRootChoice } from './types';
 
 const CHUNK_TILES = 64;
 
+const EMBER_HAZARD_COLS: readonly [number, number][] = [
+  [305, 22],
+  [306, 22],
+  [324, 22],
+  [325, 22],
+  [326, 22],
+  [481, 23],
+  [482, 23],
+  [579, 24],
+  [613, 24],
+];
+
 function isForestRoomId(roomId: string): boolean {
   return (
     roomId === 'forest_trail' ||
@@ -35,8 +47,51 @@ export class GameRenderer {
   private cachedSkyKey = '';
   private cachedSkyGrad: CanvasGradient | null = null;
   private cachedFogGrad: CanvasGradient | null = null;
+  private bossAuraCache: Map<string, HTMLCanvasElement> = new Map();
+  private cachedLowHpVigKey = '';
+  private cachedLowHpVigCanvas: HTMLCanvasElement | null = null;
   private tileChunks: Map<number, HTMLCanvasElement> = new Map();
   private tileCacheKey = '';
+
+  private getBossAuraCanvas(key: string, radius: number, rgb: string): HTMLCanvasElement {
+    const existing = this.bossAuraCache.get(key);
+    if (existing) return existing;
+    const size = radius * 2;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const gctx = c.getContext('2d');
+    if (gctx) {
+      const grad = gctx.createRadialGradient(radius, radius, Math.max(4, radius * 0.12), radius, radius, radius);
+      grad.addColorStop(0, `rgba(${rgb}, 0.36)`);
+      grad.addColorStop(1, `rgba(${rgb}, 0)`);
+      gctx.fillStyle = grad;
+      gctx.fillRect(0, 0, size, size);
+    }
+    this.bossAuraCache.set(key, c);
+    return c;
+  }
+
+  private getLowHpVignetteCanvas(w: number, h: number): HTMLCanvasElement {
+    const key = `${w}x${h}`;
+    if (this.cachedLowHpVigKey === key && this.cachedLowHpVigCanvas) {
+      return this.cachedLowHpVigCanvas;
+    }
+    this.cachedLowHpVigKey = key;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const vctx = c.getContext('2d');
+    if (vctx) {
+      const vig = vctx.createRadialGradient(w * 0.5, h * 0.5, w * 0.28, w * 0.5, h * 0.5, w * 0.72);
+      vig.addColorStop(0, 'rgba(0,0,0,0)');
+      vig.addColorStop(1, 'rgba(153, 27, 27, 1)');
+      vctx.fillStyle = vig;
+      vctx.fillRect(0, 0, w, h);
+    }
+    this.cachedLowHpVigCanvas = c;
+    return c;
+  }
 
   constructor() {
     for (let i = 0; i < 48; i++) {
@@ -724,18 +779,7 @@ export class GameRenderer {
     }
 
     // Ember hazard vents in Burning Homes, Crypt Corridors & Sanctum
-    const emberHazardCols: [number, number][] = [
-      [305, 22],
-      [306, 22],
-      [324, 22],
-      [325, 22],
-      [326, 22],
-      [481, 23],
-      [482, 23],
-      [579, 24],
-      [613, 24],
-    ];
-    for (const [col, row] of emberHazardCols) {
+    for (const [col, row] of EMBER_HAZARD_COLS) {
       const px = col * ts;
       if (px < camX - 40 || px > camX + viewW + 40) continue;
       const py = row * ts;
@@ -1748,11 +1792,8 @@ export class GameRenderer {
     } else if (e.type === 'captain') {
       // Ashbound Captain Mini-Boss (2 phases)
       if (e.phase === 2 && e.aiState !== 'kneeling') {
-        const aura = ctx.createRadialGradient(0, -30, 6, 0, -30, 52);
-        aura.addColorStop(0, 'rgba(249, 115, 22, 0.35)');
-        aura.addColorStop(1, 'rgba(249, 115, 22, 0)');
-        ctx.fillStyle = aura;
-        ctx.fillRect(-52, -82, 104, 104);
+        const aura = this.getBossAuraCanvas('captain', 52, '249, 115, 22');
+        ctx.drawImage(aura, -52, -82);
       }
       ctx.fillStyle = flash ? '#ffffff' : '#334155';
       ctx.fillRect(-14, -48 + kneelDrop, 28, 48 - kneelDrop);
@@ -1772,11 +1813,8 @@ export class GameRenderer {
       ctx.fillRect(9, -14 + kneelDrop, 12, 4);
     } else if (e.type === 'warden') {
       if (e.phase === 2 && e.aiState !== 'kneeling') {
-        const aura = ctx.createRadialGradient(0, -34, 8, 0, -34, 58);
-        aura.addColorStop(0, 'rgba(220, 38, 38, 0.32)');
-        aura.addColorStop(1, 'rgba(220, 38, 38, 0)');
-        ctx.fillStyle = aura;
-        ctx.fillRect(-58, -92, 116, 116);
+        const aura = this.getBossAuraCanvas('warden', 58, '220, 38, 38');
+        ctx.drawImage(aura, -58, -92);
       }
       ctx.fillStyle = flash ? '#ffffff' : '#1c1917';
       ctx.fillRect(-18, -52 + kneelDrop, 36, 52 - kneelDrop);
@@ -1794,11 +1832,8 @@ export class GameRenderer {
     } else if (e.type === 'boss') {
       const p2 = e.phase >= 2;
       if (p2 && e.aiState !== 'kneeling') {
-        const aura = ctx.createRadialGradient(0, -38, 8, 0, -38, 68);
-        aura.addColorStop(0, 'rgba(239, 68, 68, 0.35)');
-        aura.addColorStop(1, 'rgba(239, 68, 68, 0)');
-        ctx.fillStyle = aura;
-        ctx.fillRect(-70, -108, 140, 140);
+        const aura = this.getBossAuraCanvas('boss', 70, '239, 68, 68');
+        ctx.drawImage(aura, -70, -108);
       }
       ctx.fillStyle = flash ? '#ffffff' : p2 ? '#450a0a' : '#1e1b2e';
       ctx.beginPath();
@@ -1925,11 +1960,8 @@ export class GameRenderer {
     } else if (e.type === 'root_saint') {
       const p2 = e.phase >= 2;
       if (p2 && e.aiState !== 'kneeling') {
-        const aura = ctx.createRadialGradient(0, -34, 8, 0, -34, 66);
-        aura.addColorStop(0, 'rgba(16, 185, 129, 0.36)');
-        aura.addColorStop(1, 'rgba(16, 185, 129, 0)');
-        ctx.fillStyle = aura;
-        ctx.fillRect(-66, -100, 132, 132);
+        const aura = this.getBossAuraCanvas('root_saint', 66, '16, 185, 129');
+        ctx.drawImage(aura, -66, -100);
       }
       // Moss robes & ancient root mantle
       ctx.fillStyle = flash ? '#ffffff' : p2 ? '#064e3b' : '#142923';
@@ -2157,11 +2189,10 @@ export class GameRenderer {
     const hpRatio = state.player.hp / Math.max(1, state.player.maxHp);
     if (hpRatio < 0.3) {
       const pulse = 0.22 + 0.14 * Math.sin(state.time * 6);
-      const vig = ctx.createRadialGradient(w * 0.5, h * 0.5, w * 0.28, w * 0.5, h * 0.5, w * 0.72);
-      vig.addColorStop(0, 'rgba(0,0,0,0)');
-      vig.addColorStop(1, `rgba(153, 27, 27, ${pulse})`);
-      ctx.fillStyle = vig;
-      ctx.fillRect(0, 0, w, h);
+      const vigCanvas = this.getLowHpVignetteCanvas(w, h);
+      ctx.globalAlpha = pulse;
+      ctx.drawImage(vigCanvas, 0, 0);
+      ctx.globalAlpha = 1;
     }
   }
 

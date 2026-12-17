@@ -115,13 +115,40 @@ const ACTION_LABELS: { key: ActionKey; label: string }[] = [
   { key: 'lightAttack', label: 'Light Attack' },
   { key: 'heavyAttack', label: 'Heavy Attack' },
   { key: 'parry', label: 'Parry / Hold Guard' },
-  { key: 'ranged', label: 'Spirit Bolt' },
-  { key: 'grapple', label: 'Spirit Grapple' },
+  { key: 'ranged', label: 'Spirit Bolt (Spirit)' },
+  { key: 'grapple', label: 'Spirit Grapple (Spirit)' },
   { key: 'antidote', label: 'Antidote / Spare' },
-  { key: 'ultimate', label: 'Ultimate' },
+  { key: 'ultimate', label: 'Celestial Judgement (Wrath)' },
   { key: 'heal', label: 'Heal Flask' },
   { key: 'interact', label: 'Interact' },
 ];
+
+const WorldMapZonesLayer = React.memo(({ discoveredKey }: { discoveredKey: string }) => {
+  const knownSet = new Set(discoveredKey ? discoveredKey.split(',') : []);
+  return (
+    <>
+      {ROOM_ZONES.map((r) => {
+        const known = knownSet.has(r.id);
+        const isTunnel = r.id === 'underground_tunnel';
+        return (
+          <rect
+            key={r.id}
+            x={r.x1}
+            y={isTunnel ? 24 : 2}
+            width={r.x2 - r.x1 - 0.6}
+            height={isTunnel ? 8 : 20}
+            fill={known ? r.ambientHue : '#0d0e13'}
+            stroke={known ? '#57534e' : '#27272a'}
+            strokeWidth="0.6"
+          />
+        );
+      })}
+      <rect x="0" y="22" width={WORLD_WIDTH_TILES} height="2" fill="#3f3f46" opacity="0.85" />
+      <rect x="35" y="12" width="15" height="2" fill="#57534e" />
+      <rect x={VILLAGE_OFFSET_X + 41} y="9" width="11" height="2" fill="#57534e" />
+    </>
+  );
+});
 
 export const GameMenuModal: React.FC<GameMenuModalProps> = ({
   mode,
@@ -148,6 +175,8 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
   const [bestiaryFilter, setBestiaryFilter] = useState<'all' | 'Opening Chapter' | 'Whispering Forest'>('all');
   const [selectedBestiaryId, setSelectedBestiaryId] = useState<string>('hollow');
   const [debugOpen, setDebugOpen] = useState(false);
+  const [confirmAbandonTitle, setConfirmAbandonTitle] = useState(false);
+  const isCombatLockedOut = Boolean(hud?.isCombatLockedOut);
 
   const stats = useMemo(
     () =>
@@ -329,7 +358,7 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                   {t.icon}
                   <span>{t.label}</span>
                   {mode !== 'title_settings' && (
-                    <span className="hidden lg:inline text-[10px] font-mono-nums text-stone-400">
+                    <span className="hidden lg:inline text-[0.65rem] font-mono-nums text-stone-400">
                       {idx + 1}
                     </span>
                   )}
@@ -367,7 +396,7 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                   <div className="font-display text-base font-bold text-stone-100 truncate">
                     {save.character.name}
                   </div>
-                  <div className="text-[11px] text-stone-400 truncate">
+                  <div className="text-[0.7rem] text-stone-400 truncate">
                     {hud?.zoneName ?? 'Ashen Village'}
                   </div>
                   <div className="mt-2.5 space-y-1 text-xs font-mono-nums">
@@ -408,8 +437,19 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
 
                 <button
                   type="button"
+                  disabled={isCombatLockedOut}
+                  data-testid="pause-photo-mode"
+                  title={
+                    isCombatLockedOut
+                      ? 'Unavailable during boss fights or Spirit Realm sequences'
+                      : 'Freeze action and hide HUD for screenshots'
+                  }
                   onClick={onEnterPhotoMode}
-                  className="flex items-center justify-center md:justify-start gap-2 px-3 py-1.5 text-xs font-medium text-stone-300 hover:text-amber-200 cursor-pointer whitespace-nowrap"
+                  className={`flex items-center justify-center md:justify-start gap-2 px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
+                    isCombatLockedOut
+                      ? 'text-stone-500 cursor-not-allowed'
+                      : 'text-stone-200 hover:text-amber-200 cursor-pointer'
+                  }`}
                 >
                   <Camera className="h-3.5 w-3.5 text-stone-400" aria-hidden="true" />
                   <span>Photo Mode</span>
@@ -417,8 +457,19 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
 
                 <button
                   type="button"
+                  disabled={isCombatLockedOut}
+                  data-testid="pause-respawn-shrine"
+                  title={
+                    isCombatLockedOut
+                      ? 'Disabled during boss fights or Spirit Realm sequences'
+                      : 'Drops carried Ash Shards on nearest safe ground and restores HP & flasks at your last Save Shrine'
+                  }
                   onClick={onRestartAtShrine}
-                  className="flex items-center justify-center md:justify-start gap-2 px-3 py-1.5 text-xs font-medium text-stone-300 hover:text-amber-200 cursor-pointer whitespace-nowrap"
+                  className={`flex items-center justify-center md:justify-start gap-2 px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
+                    isCombatLockedOut
+                      ? 'text-stone-500 cursor-not-allowed'
+                      : 'text-stone-200 hover:text-amber-200 cursor-pointer'
+                  }`}
                 >
                   <RotateCcw className="h-3.5 w-3.5 text-stone-400" aria-hidden="true" />
                   <span>Respawn at Shrine</span>
@@ -426,14 +477,52 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
 
                 <button
                   type="button"
-                  onClick={onReturnTitle}
-                  className="flex items-center justify-center md:justify-start gap-2 px-3 py-1.5 text-xs font-medium text-stone-400 hover:text-stone-100 cursor-pointer whitespace-nowrap"
+                  data-testid="pause-return-title"
+                  onClick={() => {
+                    if (isCombatLockedOut) {
+                      setConfirmAbandonTitle(true);
+                    } else {
+                      onReturnTitle();
+                    }
+                  }}
+                  className="flex items-center justify-center md:justify-start gap-2 px-3 py-1.5 text-xs font-medium text-stone-300 hover:text-stone-100 cursor-pointer whitespace-nowrap"
                 >
                   <span>Return to Title</span>
                 </button>
+
+                {confirmAbandonTitle && (
+                  <div
+                    data-testid="abandon-fight-confirm"
+                    className="border-l-2 border-red-500 bg-red-950/35 p-2.5 text-xs space-y-2"
+                  >
+                    <p className="text-stone-200 leading-relaxed">
+                      Abandon active encounter? You will wake at your last Save Shrine on Continue, and carried Ash Shards stay where they fell.
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        data-testid="confirm-abandon-title"
+                        onClick={() => {
+                          setConfirmAbandonTitle(false);
+                          onReturnTitle();
+                        }}
+                        className="border border-red-500/80 bg-red-800/80 px-2.5 py-1 text-xs font-semibold text-white hover:bg-red-700 cursor-pointer"
+                      >
+                        Abandon
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmAbandonTitle(false)}
+                        className="border border-stone-700 px-2.5 py-1 text-xs text-stone-200 hover:text-white cursor-pointer"
+                      >
+                        Stay
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
-              <div className="hidden md:block pt-3 border-t border-stone-800/80 text-[11px] text-stone-400">
+              <div className="hidden md:block pt-3 border-t border-stone-800/80 text-[0.7rem] text-stone-400">
                 Q / E or 1–7 to switch tabs
               </div>
             </aside>
@@ -480,6 +569,14 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                         <span>{Math.round(stats.poisonResist * 100)}%</span>
                       </div>
                     )}
+                    <div className="flex justify-between text-stone-200">
+                      <span className="text-stone-400">Wrath Power</span>
+                      <span>{Math.round(stats.ultimateMultiplier * 100)}%</span>
+                    </div>
+                    <div className="flex justify-between text-stone-200">
+                      <span className="text-stone-400">Spirit Bolt Mult</span>
+                      <span>{Math.round(stats.rangedBonusMult * 100)}%</span>
+                    </div>
                     <div className="flex justify-between border-t border-stone-800/80 pt-2">
                       <span className="text-stone-400">Resolve</span>
                       <span
@@ -494,6 +591,9 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                         {resolveInfo.label} ({save.resolve})
                       </span>
                     </div>
+                    <p className="pt-1 text-xs font-sans text-stone-300 leading-relaxed">
+                      Spirit and Wrath are two independent resources with separate regeneration and spend rules.
+                    </p>
                   </div>
 
                   {save.absorbedAbilities.length > 0 && (
@@ -537,12 +637,12 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                               <span className="text-sm font-semibold text-stone-100">
                                 {item.name}
                               </span>
-                              <span className="text-[10px] uppercase tracking-wider text-amber-400">
+                              <span className="text-[0.65rem] uppercase tracking-wider text-amber-400">
                                 {item.category}
                               </span>
                             </div>
                             <p className="mt-0.5 text-xs text-stone-400">{item.description}</p>
-                            <div className="mt-1 text-[11px] font-mono-nums text-stone-300">
+                            <div className="mt-1 text-[0.7rem] font-mono-nums text-stone-300">
                               {item.attackBonus ? `+${item.attackBonus} ATK ` : ''}
                               {item.defenseBonus ? `+${item.defenseBonus} DEF ` : ''}
                               {item.maxHpBonus ? `+${item.maxHpBonus} HP ` : ''}
@@ -599,7 +699,7 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                             <h4 className="font-display text-sm font-bold text-stone-100">
                               {node.name}
                             </h4>
-                            <span className="text-[11px] uppercase tracking-wider text-amber-400">
+                            <span className="text-[0.7rem] uppercase tracking-wider text-amber-400">
                               {node.category}
                             </span>
                             <span className="font-mono-nums text-xs text-stone-300">
@@ -607,7 +707,7 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                             </span>
                           </div>
                           <p className="mt-1 text-xs text-stone-300">{node.summary}</p>
-                          <p className="mt-0.5 text-[11px] text-emerald-300">
+                          <p className="mt-0.5 text-[0.7rem] text-emerald-300">
                             {node.effectPerRank}
                           </p>
                         </div>
@@ -640,8 +740,8 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                     <h3 className="font-display text-lg font-bold text-stone-100">
                       Abilities &amp; Live Keybinds
                     </h3>
-                    <p className="text-xs text-stone-400">
-                      Keybinds reflect your active Settings configuration.
+                    <p className="text-xs text-stone-300">
+                      Spirit and Wrath are two independent resources with separate regeneration and spend rules.
                     </p>
                   </div>
                   {!save.hasSpiritGrapple && (
@@ -670,13 +770,13 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                             <span className="font-mono-nums text-xs font-semibold text-amber-300">
                               [{keyLabel}]
                             </span>
-                            <span className="font-mono-nums text-[11px] text-teal-300">
+                            <span className="font-mono-nums text-[0.7rem] text-teal-300">
                               · {ab.costLabel}
                             </span>
                           </div>
                           <p className="mt-1 text-xs text-stone-300">{ab.summary}</p>
                         </div>
-                        <div className="text-[11px] text-stone-400 sm:text-right shrink-0">
+                        <div className="text-[0.7rem] text-stone-400 sm:text-right shrink-0">
                           {ab.scalingNote}
                         </div>
                       </div>
@@ -738,7 +838,7 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                           <span className="font-display font-semibold">
                             {seen ? entry.name : '???'}
                           </span>
-                          <span className="text-[11px] text-stone-400">
+                          <span className="text-[0.7rem] text-stone-400">
                             {defeated ? entry.tier : seen ? 'Sighted' : entry.region}
                           </span>
                         </button>
@@ -830,25 +930,7 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                     viewBox={`0 0 ${WORLD_WIDTH_TILES} ${WORLD_HEIGHT_TILES}`}
                     className="w-full h-44"
                   >
-                    {ROOM_ZONES.map((r) => {
-                      const known = save.discoveredRooms.includes(r.id);
-                      const isTunnel = r.id === 'underground_tunnel';
-                      return (
-                        <rect
-                          key={r.id}
-                          x={r.x1}
-                          y={isTunnel ? 24 : 2}
-                          width={r.x2 - r.x1 - 0.6}
-                          height={isTunnel ? 8 : 20}
-                          fill={known ? r.ambientHue : '#0d0e13'}
-                          stroke={known ? '#57534e' : '#27272a'}
-                          strokeWidth="0.6"
-                        />
-                      );
-                    })}
-                    <rect x="0" y="22" width={WORLD_WIDTH_TILES} height="2" fill="#3f3f46" opacity="0.85" />
-                    <rect x="35" y="12" width="15" height="2" fill="#57534e" />
-                    <rect x={VILLAGE_OFFSET_X + 41} y="9" width="11" height="2" fill="#57534e" />
+                    <WorldMapZonesLayer discoveredKey={save.discoveredRooms.join(',')} />
                     {!save.awakeningGateOpen && (
                       <rect x={AWAKENING_LEVER_GATE_COL} y="16" width="2.2" height="6" fill="#b45309" />
                     )}
@@ -909,7 +991,7 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                   </svg>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-x-4 gap-y-1.5 text-[11px]">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-x-4 gap-y-1.5 text-[0.7rem]">
                   {ROOM_ZONES.map((r) => {
                     const known = save.discoveredRooms.includes(r.id);
                     const isHere = hud?.roomId === r.id;
@@ -937,7 +1019,7 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div className="space-y-4">
                   <div className="border-l-2 border-amber-400 pl-3.5 py-1">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+                    <div className="text-[0.7rem] font-semibold uppercase tracking-wider text-amber-300">
                       Current Main Objective
                     </div>
                     <p className="mt-1 text-sm text-stone-100">{getMainObjective(save)}</p>
@@ -976,7 +1058,7 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                   </div>
 
                   <div className="pt-2 border-t border-stone-800/80 space-y-2 text-xs">
-                    <h3 className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">
+                    <h3 className="text-[0.7rem] font-semibold uppercase tracking-wider text-stone-400">
                       Exploration &amp; Forest Aid
                     </h3>
                     <div className="flex justify-between">
@@ -1081,7 +1163,7 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                           </option>
                         ))}
                       </select>
-                      <p className="mt-1 text-[11px] text-stone-400">
+                      <p className="mt-1 text-[0.7rem] text-stone-400">
                         {DIFFICULTY_MODIFIERS[save.settings.difficulty].description}
                       </p>
                     </div>
@@ -1101,6 +1183,27 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                         value={save.settings.masterVolume}
                         onChange={(e) =>
                           onUpdateSettings({ masterVolume: parseFloat(e.target.value) })
+                        }
+                        className="w-full accent-amber-500"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-xs text-stone-300 mb-1">
+                        <span>UI Scale / Text Size</span>
+                        <span className="font-mono-nums">
+                          {Math.round((save.settings.uiScale ?? 1) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        data-testid="setting-ui-scale"
+                        min={0.85}
+                        max={1.25}
+                        step={0.05}
+                        value={save.settings.uiScale ?? 1}
+                        onChange={(e) =>
+                          onUpdateSettings({ uiScale: parseFloat(e.target.value) })
                         }
                         className="w-full accent-amber-500"
                       />
@@ -1211,7 +1314,7 @@ export const GameMenuModal: React.FC<GameMenuModalProps> = ({
                         onClick={() =>
                           onUpdateSettings({ keyBindings: { ...DEFAULT_KEY_BINDINGS } })
                         }
-                        className="text-[11px] text-amber-400 hover:underline cursor-pointer"
+                        className="text-[0.7rem] text-amber-400 hover:underline cursor-pointer"
                       >
                         Reset Defaults
                       </button>

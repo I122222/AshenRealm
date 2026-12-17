@@ -1025,6 +1025,7 @@ export function parseSaveData(raw: string | null): SaveDataV1 | null {
       settings: {
         ...base.settings,
         ...(parsed.settings ?? {}),
+        uiScale: clampUiScale(parsed.settings?.uiScale),
         keyBindings: {
           ...base.settings.keyBindings,
           ...(parsed.settings?.keyBindings ?? {}),
@@ -1136,5 +1137,88 @@ export function computeHudVisibilityState(params: {
     remnantVisible: params.hasDroppedShards,
   };
 }
+
+export function clampUiScale(raw: number | undefined): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 1.0;
+  return Math.round(clamp(raw, 0.85, 1.25) * 20) / 20;
+}
+
+export const BOSS_ARENA_TILE_BOUNDS: readonly { minCol: number; maxCol: number }[] = [
+  { minCol: 434, maxCol: 463 }, // Ashbound Captain arena
+  { minCol: 534, maxCol: 573 }, // Crypt Warden boss sanctum
+  { minCol: 574, maxCol: 617 }, // Vaelkor Ashen Sanctum
+  { minCol: 878, maxCol: 917 }, // Rootbound Saint Heart-Root Arena
+];
+
+export function isColInsideBossArena(col: number): boolean {
+  return BOSS_ARENA_TILE_BOUNDS.some((b) => col >= b.minCol && col <= b.maxCol);
+}
+
+export function findSafeRespawnShardPosition(
+  map: TileMapData,
+  originX: number,
+  originY: number,
+  fallbackX: number,
+  fallbackY: number
+): { x: number; y: number } {
+  const ts = map.tileSize;
+  const startCol = clamp(Math.floor(originX / ts), 1, map.width - 2);
+  const startRow = clamp(Math.floor(originY / ts), 2, map.height - 2);
+
+  const isSafeStandTile = (tx: number, ty: number): boolean => {
+    if (tx <= 0 || tx >= map.width - 1 || ty < 2 || ty >= map.height - 1) return false;
+    if (isColInsideBossArena(tx)) return false;
+
+    const ground = getTileAt(map, tx, ty);
+    if (!isSolidTile(ground) && !isOneWayTile(ground)) return false;
+
+    const bodyLower = getTileAt(map, tx, ty - 1);
+    const bodyUpper = getTileAt(map, tx, ty - 2);
+    if (isSolidTile(bodyLower) || isSolidTile(bodyUpper)) return false;
+    if (
+      isHazardTile(ground) ||
+      isPoisonTile(ground) ||
+      isHazardTile(bodyLower) ||
+      isPoisonTile(bodyLower) ||
+      isHazardTile(bodyUpper) ||
+      isPoisonTile(bodyUpper)
+    ) {
+      return false;
+    }
+    return true;
+  };
+
+  let bestCol = -1;
+  let bestRow = -1;
+  let bestScore = Infinity;
+
+  const maxRadius = Math.max(startCol, map.width - startCol);
+  for (let dx = 0; dx <= maxRadius; dx++) {
+    if (dx * 10 >= bestScore) break;
+    const cols = dx === 0 ? [startCol] : [startCol - dx, startCol + dx];
+    for (const tx of cols) {
+      if (tx <= 0 || tx >= map.width - 1 || isColInsideBossArena(tx)) continue;
+      for (let ty = 2; ty < map.height - 1; ty++) {
+        if (!isSafeStandTile(tx, ty)) continue;
+        const score = dx * 10 + Math.abs(ty - startRow) * 2;
+        if (score < bestScore) {
+          bestScore = score;
+          bestCol = tx;
+          bestRow = ty;
+        }
+      }
+    }
+  }
+
+  if (bestCol >= 0 && bestRow >= 0) {
+    return {
+      x: (bestCol + 0.5) * ts,
+      y: bestRow * ts,
+    };
+  }
+
+  return { x: fallbackX, y: fallbackY };
+}
+
 
 

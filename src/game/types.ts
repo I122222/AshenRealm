@@ -77,6 +77,7 @@ export interface GameSettings {
   autoLockOn: boolean;
   debugMode: boolean;
   minimalHudFade: boolean;
+  uiScale: number;
   keyBindings: KeyBindings;
 }
 
@@ -429,6 +430,24 @@ export interface RunSummaryStats {
   zoneReached: string;
 }
 
+export interface HudMeterSnapshot {
+  hp: number;
+  maxHp: number;
+  ghostHp: number;
+  stamina: number;
+  maxStamina: number;
+  ultimate: number;
+  poisonBuildup: number;
+  isPoisoned: boolean;
+  bossHp: number | null;
+  bossMaxHp: number | null;
+  spiritSoulHp: number | null;
+  spiritSoulMaxHp: number | null;
+  spiritTimeRemaining: number | null;
+  qteProgress: number | null;
+  qteTimeLeftRatio: number | null;
+}
+
 export interface HudSnapshot {
   hp: number;
   maxHp: number;
@@ -477,6 +496,8 @@ export interface HudSnapshot {
   toastMessage: string | null;
   toastIsHint: boolean;
   minimalHudFade: boolean;
+  uiScale: number;
+  isCombatLockedOut: boolean;
   objectiveHighlightTimer: number;
   staminaActiveTimer: number;
   activeQte: QteHudInfo | null;

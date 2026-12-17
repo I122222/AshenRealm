@@ -40,11 +40,13 @@ import {
   canUnlockSkill,
   checkParrySuccess,
   clamp,
+  clampUiScale,
   computeEffectiveStats,
   computeVictoryEnding,
   countTutorialMenusVisited,
   createFreshSaveData,
   evaluateQteSuccess,
+  findSafeRespawnShardPosition,
   formatKeyLabel,
   getBannerDuration,
   getEffectiveFlaskHeal,
@@ -86,6 +88,7 @@ import type {
   DialoguePayload,
   EnemyType,
   GameSettings,
+  HudMeterSnapshot,
   HudSnapshot,
   MercyChoiceHudInfo,
   MinimapEntity,
@@ -102,11 +105,13 @@ import type {
 export interface EngineCallbacks {
   onScreenChange: (screen: ScreenMode) => void;
   onHudChange: (hud: HudSnapshot) => void;
+  onMeterTick?: (meters: HudMeterSnapshot) => void;
   onDialogue: (dialogue: DialoguePayload) => void;
   onRunSummary: (summary: RunSummaryStats) => void;
   onSaveChanged: (save: SaveDataV1) => void;
   onOpenMenuTab?: (tab: 'inventory' | 'map' | 'abilities' | 'bestiary') => void;
   onOpenVendor?: (vendor: 'blacksmith' | 'herbalist') => void;
+  onPhotoModeChange?: (active: boolean) => void;
 }
 
 export class AshenEngine {
@@ -128,6 +133,7 @@ export class AshenEngine {
   private save: SaveDataV1;
   private stats: ComputedStats;
   private debugInvincible = false;
+  private photoMode = false;
 
   private map: TileMapData;
   private props: WorldProp[];
@@ -209,6 +215,18 @@ export class AshenEngine {
   private lastHudPushTime = 0;
   private lastHudHash = '';
   private needsStaticRender = true;
+  private cachedCryptRunesSet = new Set<string>();
+  private cachedLitBraziersSet = new Set<string>();
+  private cachedCleansedTotemsSet = new Set<string>();
+  private cachedCollectedGlowcapsSet = new Set<string>();
+  private cachedUnlockedItemsSet = new Set<string>();
+  private syncStringSet(target: Set<string>, source: readonly string[]): Set<string> {
+    if (target.size !== source.length) {
+      target.clear();
+      for (let i = 0; i < source.length; i++) target.add(source[i]);
+    }
+    return target;
+  }
 
   // Input state
   private keysDown = new Set<string>();
@@ -499,7 +517,7 @@ export class AshenEngine {
 
   private scheduleLoop(): void {
     if (!this.mounted || this.rafId !== null || this.webdriverTimerId !== null) return;
-    if (this.screen !== 'playing' && !this.needsStaticRender) return;
+    if ((this.screen !== 'playing' || this.photoMode) && !this.needsStaticRender) return;
     this.lastTs = performance.now();
     this.rafId = requestAnimationFrame(this.loop);
   }
@@ -555,6 +573,11 @@ export class AshenEngine {
     }
 
     if (e.code === 'Escape' || e.code === 'KeyP') {
+      if (this.screen === 'playing' && this.photoMode) {
+        e.preventDefault();
+        this.setPhotoMode(false);
+        return;
+      }
       if (this.screen === 'playing' && !this.activeQte && !this.activeMercy) {
         e.preventDefault();
         this.setScreen('paused');
@@ -606,6 +629,14 @@ export class AshenEngine {
 
     if (!this.keysDown.has(e.code)) {
       this.keysJustPressed.add(e.code);
+      if (
+        e.code === this.save.settings.keyBindings.dash ||
+        e.code === this.save.settings.keyBindings.heavyAttack
+      ) {
+        const wasIdle = this.staminaActiveTimer <= 0;
+        this.staminaActiveTimer = BANNER_DURATIONS.staminaIdleFade;
+        if (wasIdle) this.pushHud(true);
+      }
     }
     this.keysDown.add(e.code);
   };
@@ -653,6 +684,11 @@ export class AshenEngine {
     if (down) {
       if (!this.virtualActionsDown.has(action)) {
         this.virtualActionsJustPressed.add(action);
+        if (action === 'dash' || action === 'heavyAttack') {
+          const wasIdle = this.staminaActiveTimer <= 0;
+          this.staminaActiveTimer = BANNER_DURATIONS.staminaIdleFade;
+          if (wasIdle) this.pushHud(true);
+        }
       }
       this.virtualActionsDown.add(action);
     } else {
@@ -682,6 +718,10 @@ export class AshenEngine {
 
   setScreen(next: ScreenMode): void {
     this.screen = next;
+    if (next !== 'playing' && this.photoMode) {
+      this.photoMode = false;
+      this.callbacks.onPhotoModeChange?.(false);
+    }
     this.needsStaticRender = true;
     this.clearAllInputs();
     if (next === 'playing') {
@@ -694,6 +734,41 @@ export class AshenEngine {
     this.callbacks.onScreenChange(next);
     this.pushHud(true);
     this.scheduleLoop();
+  }
+
+  isCombatLockedOut(): boolean {
+    return (
+      this.bossArenaActive ||
+      this.captainArenaActive ||
+      this.saintArenaActive ||
+      Boolean(this.spiritRealm?.active)
+    );
+  }
+
+  setPhotoMode(active: boolean): boolean {
+    if (active && this.isCombatLockedOut()) {
+      this.showToast('Photo Mode unavailable during boss fights or Spirit Realm');
+      this.pushHud(true);
+      return false;
+    }
+    this.photoMode = active;
+    this.callbacks.onPhotoModeChange?.(active);
+    if (active) {
+      this.screen = 'playing';
+      this.needsStaticRender = true;
+      this.clearAllInputs();
+      this.syncBodyState();
+      this.callbacks.onScreenChange('playing');
+      this.pushHud(true);
+      this.scheduleLoop();
+    } else {
+      this.needsStaticRender = true;
+      this.clearAllInputs();
+      this.canvas?.focus();
+      this.pushHud(true);
+      this.scheduleLoop();
+    }
+    return true;
   }
 
   recordMenuVisited(key: 'inventory' | 'skills' | 'map' | 'quests' | 'pause'): void {
@@ -898,27 +973,97 @@ export class AshenEngine {
     this.setScreen('playing');
   }
 
-  respawnAtShrine(): void {
-    this.stats = this.recomputeStats();
+  private getFallbackShrineCoords(): { x: number; y: number } {
     const shrineLoc = SHRINE_LOCATIONS.find((s) => s.id === this.save.lastShrineId);
-    let sx = this.playerSpawn.x;
-    let sy = this.playerSpawn.y;
     if (shrineLoc && this.save.discoveredShrines.includes(shrineLoc.id)) {
-      sx = shrineLoc.x - 12;
-      sy = shrineLoc.y - 44;
-    } else if (this.save.discoveredRooms.includes('village_square')) {
-      sx = this.shrinePos.x - 12;
-      sy = this.shrinePos.y - 44;
-    } else if (this.save.tutorialCompleted) {
-      sx = this.tutorialSkipSpawn.x;
-      sy = this.tutorialSkipSpawn.y;
-    } else if (
+      return { x: shrineLoc.x - 12, y: shrineLoc.y - 44 };
+    }
+    if (this.save.discoveredRooms.includes('village_square')) {
+      return { x: this.shrinePos.x - 12, y: this.shrinePos.y - 44 };
+    }
+    if (this.save.tutorialCompleted) {
+      return { x: this.tutorialSkipSpawn.x, y: this.tutorialSkipSpawn.y };
+    }
+    if (
       this.save.lastShrineId === 'awakening_shrine_prop' &&
       isTutorialStepAtOrPast(this.save.tutorialStep, 'pull_lever')
     ) {
-      sx = this.awakeningShrinePos.x - 12;
-      sy = this.awakeningShrinePos.y - 44;
+      return { x: this.awakeningShrinePos.x - 12, y: this.awakeningShrinePos.y - 44 };
     }
+    return { x: this.playerSpawn.x, y: this.playerSpawn.y };
+  }
+
+  respawnAtShrineFromPause(): boolean {
+    if (this.isCombatLockedOut()) {
+      this.showToast('Cannot respawn at Shrine during boss fights or Spirit Realm');
+      this.pushHud(true);
+      return false;
+    }
+    const fallback = this.getFallbackShrineCoords();
+    const safeDrop = findSafeRespawnShardPosition(
+      this.map,
+      this.player.x + this.player.w * 0.5,
+      this.player.y + this.player.h,
+      fallback.x,
+      fallback.y
+    );
+    const dropTx = Math.floor(safeDrop.x / this.map.tileSize);
+    const dropTy = Math.floor((safeDrop.y - 16) / this.map.tileSize);
+    const dropRoom = getRoomAtTile(dropTx, dropTy);
+    const dropRes = calculateDeathAshShardDrop(
+      this.save.ashShards,
+      this.save.droppedShards,
+      safeDrop.x,
+      safeDrop.y,
+      dropRoom.id
+    );
+    this.save.ashShards = dropRes.nextAshShards;
+    this.save.droppedShards = dropRes.droppedShards;
+    this.persistSave();
+    this.callbacks.onSaveChanged({ ...this.save });
+    this.respawnAtShrine();
+    return true;
+  }
+
+  abandonToTitle(): void {
+    if (this.isCombatLockedOut()) {
+      const fallback = this.getFallbackShrineCoords();
+      const safeDrop = findSafeRespawnShardPosition(
+        this.map,
+        this.player.x + this.player.w * 0.5,
+        this.player.y + this.player.h,
+        fallback.x,
+        fallback.y
+      );
+      const dropTx = Math.floor(safeDrop.x / this.map.tileSize);
+      const dropTy = Math.floor((safeDrop.y - 16) / this.map.tileSize);
+      const dropRoom = getRoomAtTile(dropTx, dropTy);
+      const dropRes = calculateDeathAshShardDrop(
+        this.save.ashShards,
+        this.save.droppedShards,
+        safeDrop.x,
+        safeDrop.y,
+        dropRoom.id
+      );
+      this.save.ashShards = dropRes.nextAshShards;
+      this.save.droppedShards = dropRes.droppedShards;
+    }
+    this.bossArenaActive = false;
+    this.captainArenaActive = false;
+    this.saintArenaActive = false;
+    this.saintSummonedWraith = false;
+    this.activeQte = null;
+    this.spiritRealm = null;
+    this.activeMercy = null;
+    this.timeScale = 1;
+    this.persistSave();
+    this.callbacks.onSaveChanged({ ...this.save });
+    this.setScreen('title');
+  }
+
+  respawnAtShrine(): void {
+    this.stats = this.recomputeStats();
+    const { x: sx, y: sy } = this.getFallbackShrineCoords();
     this.player = this.createPlayerAt(sx, sy);
     this.bossArenaActive = false;
     this.captainArenaActive = false;
@@ -1229,6 +1374,7 @@ export class AshenEngine {
     this.save.settings = {
       ...this.save.settings,
       ...partial,
+      uiScale: clampUiScale(partial.uiScale ?? this.save.settings.uiScale),
       keyBindings: {
         ...this.save.settings.keyBindings,
         ...(partial.keyBindings ?? {}),
@@ -1237,6 +1383,7 @@ export class AshenEngine {
     soundEngine.setConfig(this.save.settings.muted, this.save.settings.masterVolume);
     this.persistSave();
     this.callbacks.onSaveChanged({ ...this.save });
+    this.pushHud(true);
   }
 
   handleDialogueAction(actionId: string): void {
@@ -1972,7 +2119,7 @@ export class AshenEngine {
 
     this.pollGamepad();
 
-    if (this.screen === 'playing') {
+    if (this.screen === 'playing' && !this.photoMode) {
       this.updateSimulation(dt);
     } else if (this.screen === 'title' || this.screen === 'character') {
       soundEngine.setMusicIntensity('silent');
@@ -1983,7 +2130,7 @@ export class AshenEngine {
       soundEngine.setMusicIntensity(isForestRoom(room.id) ? 'forest_ambient' : 'ambient');
     }
 
-    if (this.ctx && (this.screen === 'playing' || this.needsStaticRender)) {
+    if (this.ctx && ((this.screen === 'playing' && !this.photoMode) || this.needsStaticRender)) {
       this.needsStaticRender = false;
       this.renderer.render(this.ctx, this.viewW, this.viewH, {
         map: this.map,
@@ -2013,13 +2160,13 @@ export class AshenEngine {
         forestShortcutOpen: this.save.forestShortcutOpen,
         hasSpiritGrapple: this.save.hasSpiritGrapple,
         heartRootChoice: this.save.heartRootChoice,
-        cryptRunesLit: new Set(this.save.cryptRunesLit),
-        litBraziers: new Set(this.save.litBraziers),
-        cleansedTotems: new Set(this.save.cleansedTotems),
-        collectedGlowcaps: new Set(this.save.collectedGlowcaps),
-        usedAntidoteCaches: new Set(this.usedAntidoteCaches),
+        cryptRunesLit: this.syncStringSet(this.cachedCryptRunesSet, this.save.cryptRunesLit),
+        litBraziers: this.syncStringSet(this.cachedLitBraziersSet, this.save.litBraziers),
+        cleansedTotems: this.syncStringSet(this.cachedCleansedTotemsSet, this.save.cleansedTotems),
+        collectedGlowcaps: this.syncStringSet(this.cachedCollectedGlowcapsSet, this.save.collectedGlowcaps),
+        usedAntidoteCaches: this.usedAntidoteCaches,
         droppedShards: this.save.droppedShards,
-        collectedItemIds: new Set(this.save.unlockedItemIds),
+        collectedItemIds: this.syncStringSet(this.cachedUnlockedItemsSet, this.save.unlockedItemIds),
         lockOnTargetId: this.findLockOnTarget()?.id ?? null,
         grappleTarget: this.activeGrappleTarget,
         bossArenaActive: this.bossArenaActive || this.captainArenaActive || this.saintArenaActive,
@@ -2040,7 +2187,7 @@ export class AshenEngine {
     this.keysJustReleased.clear();
     this.virtualActionsJustPressed.clear();
 
-    if (this.screen === 'playing' || this.needsStaticRender) {
+    if ((this.screen === 'playing' && !this.photoMode) || this.needsStaticRender) {
       if (typeof navigator !== 'undefined' && navigator.webdriver) {
         this.webdriverTimerId = window.setTimeout(() => {
           this.webdriverTimerId = null;
@@ -2124,8 +2271,19 @@ export class AshenEngine {
     if (this.objectiveHighlightTimer > 0) {
       this.objectiveHighlightTimer = Math.max(0, this.objectiveHighlightTimer - dt);
     }
-    if (this.player.stamina < this.player.maxStamina - 0.5 || this.player.isGuarding || this.player.isSprinting) {
+    const wasStaminaIdle = this.staminaActiveTimer <= 0;
+    if (
+      this.isActionJustPressed('dash') ||
+      this.isActionJustPressed('heavyAttack') ||
+      this.isActionDown('heavyAttack') ||
+      this.player.stamina < this.player.maxStamina - 0.5 ||
+      this.player.isGuarding ||
+      this.player.isSprinting
+    ) {
       this.staminaActiveTimer = BANNER_DURATIONS.staminaIdleFade;
+      if (wasStaminaIdle) {
+        this.pushHud(true);
+      }
     } else if (this.staminaActiveTimer > 0) {
       this.staminaActiveTimer = Math.max(0, this.staminaActiveTimer - dt);
     }
@@ -2156,6 +2314,7 @@ export class AshenEngine {
     // Active Cinematic QTE updates in real-time
     if (this.activeQte) {
       this.updateActiveQte(dt);
+      this.pushMeters();
       this.pushHud(false);
       return;
     }
@@ -2163,6 +2322,7 @@ export class AshenEngine {
     // Active Spirit Realm bullet-hell sub-encounter
     if (this.spiritRealm?.active) {
       this.updateSpiritRealm(dt);
+      this.pushMeters();
       this.pushHud(false);
       return;
     }
@@ -2197,6 +2357,7 @@ export class AshenEngine {
     this.updateHazardWaves(simDt);
     this.updateCamera(dt);
     this.updateMusicState();
+    this.pushMeters();
     this.pushHud(false);
   }
 
@@ -5706,6 +5867,49 @@ export class AshenEngine {
     });
   }
 
+  private getActiveBoss(): EnemySim | undefined {
+    const p = this.player;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (e.aiState === 'dead' || e.aiState === 'spared') continue;
+      if (
+        (e.type === 'boss' && this.bossArenaActive) ||
+        (e.type === 'captain' && this.captainArenaActive) ||
+        (e.type === 'root_saint' && this.saintArenaActive) ||
+        (e.type === 'warden' && Math.abs(e.x - p.x) < 420)
+      ) {
+        return e;
+      }
+    }
+    return undefined;
+  }
+
+  private pushMeters(): void {
+    if (!this.callbacks.onMeterTick) return;
+    const p = this.player;
+    const isPoisoned = p.statuses.some((s) => s.type === 'poison');
+    const activeBoss = this.getActiveBoss();
+    const sr = this.spiritRealm;
+    const qte = this.activeQte;
+    this.callbacks.onMeterTick({
+      hp: Math.round(p.hp),
+      maxHp: Math.round(p.maxHp),
+      ghostHp: Math.round(p.ghostHp),
+      stamina: Math.round(p.stamina),
+      maxStamina: Math.round(p.maxStamina),
+      ultimate: Math.round(p.ultimate),
+      poisonBuildup: Math.round(p.poisonBuildup),
+      isPoisoned,
+      bossHp: activeBoss ? Math.round(activeBoss.hp) : null,
+      bossMaxHp: activeBoss ? Math.round(activeBoss.maxHp) : null,
+      spiritSoulHp: sr ? sr.soulHp : null,
+      spiritSoulMaxHp: sr ? sr.soulMaxHp : null,
+      spiritTimeRemaining: sr ? Math.max(0, sr.duration - sr.elapsed) : null,
+      qteProgress: qte ? qte.progress : null,
+      qteTimeLeftRatio: qte ? clamp(1 - qte.elapsed / qte.duration, 0, 1) : null,
+    });
+  }
+
   private pushHud(force: boolean): void {
     const now = performance.now();
     if (!force && now - this.lastHudPushTime < 90) return;
@@ -5724,15 +5928,77 @@ export class AshenEngine {
         ? 'The Ashen Decay spreads across the ruined shrine. Awaken, fallen guardian.'
         : null;
 
-    const activeBoss = this.enemies.find(
-      (e) =>
-        e.aiState !== 'dead' &&
-        e.aiState !== 'spared' &&
-        ((e.type === 'boss' && this.bossArenaActive) ||
-          (e.type === 'captain' && this.captainArenaActive) ||
-          (e.type === 'root_saint' && this.saintArenaActive) ||
-          (e.type === 'warden' && Math.abs(e.x - p.x) < 420))
-    );
+    const activeBoss = this.getActiveBoss();
+
+    const menusKey = Object.values(this.save.tutorialMenusVisited)
+      .map((v) => (v ? '1' : '0'))
+      .join('');
+
+    const isPoisoned = p.statuses.some((s) => s.type === 'poison');
+    const mainObjective = getMainObjective(this.save);
+    if (room.id !== this.lastRoomId || mainObjective !== this.lastObjectiveStr) {
+      this.lastRoomId = room.id;
+      this.lastObjectiveStr = mainObjective;
+      this.objectiveHighlightTimer = BANNER_DURATIONS.objectiveZoneHighlight;
+    }
+    const qteKey = this.activeQte
+      ? `${this.activeQte.id}:${this.activeQte.kind}:${this.activeQte.choices?.length ?? 0}`
+      : '';
+    const srKey = this.spiritRealm
+      ? `${this.spiritRealm.context}:${this.spiritRealm.active ? '1' : '0'}:${this.spiritRealm.soulHp}`
+      : '';
+
+    const hash = [
+      p.hp <= 0 ? '0' : p.hp >= p.maxHp ? 'full' : 'part',
+      Math.round(p.maxHp),
+      Math.round(p.maxStamina),
+      p.ultimate >= 100 ? '1' : '0',
+      p.flasks,
+      this.save.tonicCharges,
+      this.save.antidoteCharges,
+      p.poisonBuildup > 0 ? '1' : '0',
+      isPoisoned ? '1' : '0',
+      this.save.ashShards,
+      this.save.droppedShards?.amount ?? 0,
+      this.save.level,
+      this.save.resolve,
+      this.resolveExpandedTimer > 0 ? '1' : '0',
+      this.save.hasSpiritGrapple ? '1' : '0',
+      Math.round(p.grappleCooldownTimer * 10),
+      this.activeGrappleTarget?.id ?? '',
+      this.save.mainStage,
+      room.id,
+      tx,
+      ty,
+      p.isGuarding ? '1' : '0',
+      p.isSprinting ? '1' : '0',
+      interact?.prompt ?? '',
+      sparePrompt ?? '',
+      tutorialHint ?? '',
+      this.save.tutorialStep,
+      this.save.tutorialCompleted ? '1' : '0',
+      this.meta.tutorialCompletedOnce ? '1' : '0',
+      menusKey,
+      cinematicCaption ?? '',
+      this.outcomeScene?.title ?? '',
+      activeBoss ? `${activeBoss.id}:${activeBoss.phase}:${activeBoss.aiState}` : '',
+      this.bossBanner ? `${this.bossBanner.name}:${this.bossBanner.kind ?? 'boss'}` : '',
+      this.toastMessage ?? '',
+      this.toastIsHint ? '1' : '0',
+      this.save.settings.minimalHudFade ? '1' : '0',
+      String(clampUiScale(this.save.settings.uiScale)),
+      this.isCombatLockedOut() ? '1' : '0',
+      this.objectiveHighlightTimer > 0 ? '1' : '0',
+      this.staminaActiveTimer > 0 ? '1' : '0',
+      qteKey,
+      srKey,
+      this.activeMercy?.enemyId ?? '',
+      this.debugInvincible ? '1' : '0',
+    ].join('|');
+
+    if (!force && hash === this.lastHudHash) return;
+    this.lastHudHash = hash;
+    this.lastHudPushTime = now;
 
     const minimapEntities: MinimapEntity[] = [
       { x: Math.round(p.x / this.map.tileSize), y: Math.round(p.y / this.map.tileSize), kind: 'player' },
@@ -5758,74 +6024,6 @@ export class AshenEngine {
             : 'enemy',
       });
     }
-
-    const menusKey = Object.values(this.save.tutorialMenusVisited)
-      .map((v) => (v ? '1' : '0'))
-      .join('');
-
-    const isPoisoned = p.statuses.some((s) => s.type === 'poison');
-    const mainObjective = getMainObjective(this.save);
-    if (room.id !== this.lastRoomId || mainObjective !== this.lastObjectiveStr) {
-      this.lastRoomId = room.id;
-      this.lastObjectiveStr = mainObjective;
-      this.objectiveHighlightTimer = BANNER_DURATIONS.objectiveZoneHighlight;
-    }
-    const qteKey = this.activeQte
-      ? `${this.activeQte.id}:${Math.round(this.activeQte.progress * 100)}:${Math.round(this.activeQte.elapsed * 10)}`
-      : '';
-    const srKey = this.spiritRealm
-      ? `${this.spiritRealm.context}:${this.spiritRealm.soulHp}:${Math.round(this.spiritRealm.elapsed * 5)}`
-      : '';
-
-    const hash = [
-      Math.round(p.hp),
-      Math.round(p.ghostHp),
-      Math.round(p.stamina),
-      Math.round(p.ultimate),
-      p.flasks,
-      this.save.tonicCharges,
-      this.save.antidoteCharges,
-      Math.round(p.poisonBuildup),
-      isPoisoned ? '1' : '0',
-      this.save.ashShards,
-      this.save.droppedShards?.amount ?? 0,
-      this.save.level,
-      this.save.resolve,
-      this.resolveExpandedTimer > 0 ? '1' : '0',
-      this.save.hasSpiritGrapple ? '1' : '0',
-      Math.round(p.grappleCooldownTimer * 10),
-      this.activeGrappleTarget?.id ?? '',
-      this.save.mainStage,
-      room.id,
-      tx,
-      ty,
-      p.isGuarding ? '1' : '0',
-      p.isSprinting ? '1' : '0',
-      interact?.prompt ?? '',
-      sparePrompt ?? '',
-      tutorialHint ?? '',
-      this.save.tutorialStep,
-      this.save.tutorialCompleted ? '1' : '0',
-      this.meta.tutorialCompletedOnce ? '1' : '0',
-      menusKey,
-      cinematicCaption ?? '',
-      this.outcomeScene?.title ?? '',
-      activeBoss ? `${activeBoss.id}:${Math.round(activeBoss.hp)}:${activeBoss.phase}:${activeBoss.aiState}` : '',
-      this.bossBanner ? `${this.bossBanner.name}:${this.bossBanner.kind ?? 'boss'}` : '',
-      this.toastMessage ?? '',
-      this.toastIsHint ? '1' : '0',
-      this.save.settings.minimalHudFade ? '1' : '0',
-      this.objectiveHighlightTimer > 0 ? '1' : '0',
-      this.staminaActiveTimer > 0 ? '1' : '0',
-      qteKey,
-      srKey,
-      this.activeMercy?.enemyId ?? '',
-      this.debugInvincible ? '1' : '0',
-    ].join('|');
-
-    if (!force && hash === this.lastHudHash) return;
-    this.lastHudHash = hash;
-    this.lastHudPushTime = now;
 
     this.callbacks.onHudChange({
       hp: Math.round(p.hp),
@@ -5893,6 +6091,8 @@ export class AshenEngine {
       toastMessage: this.toastMessage,
       toastIsHint: this.toastIsHint,
       minimalHudFade: this.save.settings.minimalHudFade,
+      uiScale: clampUiScale(this.save.settings.uiScale),
+      isCombatLockedOut: this.isCombatLockedOut(),
       objectiveHighlightTimer: this.objectiveHighlightTimer,
       staminaActiveTimer: this.staminaActiveTimer,
       activeQte: this.activeQte

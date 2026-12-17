@@ -6,6 +6,11 @@
     --font-display: "Cinzel", Georgia, serif;
     --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, monospace;
+    --ui-scale: 1;
+  }
+
+  html {
+    font-size: calc(16px * var(--ui-scale, 1));
   }
 
   html,

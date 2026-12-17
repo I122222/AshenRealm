@@ -1,5 +1,6 @@
 import React from 'react';
 import { SlidersHorizontal, Sword, UserPlus } from 'lucide-react';
+import titleBgImg from '../assets/images/title_bg_1796225265714.jpg';
 
 interface TitleScreenProps {
   hasSave: boolean;
@@ -29,7 +30,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       {/* Illustrated Key-Art Backdrop with calm left negative space */}
       <div className="absolute inset-0 pointer-events-none">
         <img
-          src="/src/assets/images/title_bg_1796225265714.jpg"
+          src={titleBgImg}
           alt="Ruined stone temple village shrouded in mist and glowing amber runes"
           referrerPolicy="no-referrer"
           className="h-full w-full object-cover object-center opacity-90"
@@ -164,8 +165,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               />
               <span>
                 {tutorialCompletedOnce
-                  ? 'Skip Awakening Tutorial on New Journey'
-                  : 'Skip Tutorial (Complete Awakening once to unlock)'}
+                  ? 'Skip Awakening Tutorial (contextual beats remain active)'
+                  : 'Skip Awakening Tutorial (Complete Awakening once to unlock)'}
               </span>
             </label>
           </div>

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CharacterCreator } from './components/CharacterCreator';
 import { DialogueModal } from './components/DialogueModal';
 import { GameHud } from './components/GameHud';
@@ -13,6 +13,7 @@ import { computeEffectiveStats } from './game/rules';
 import type {
   CharacterConfig,
   DialoguePayload,
+  HudMeterSnapshot,
   HudSnapshot,
   RunSummaryStats,
   SaveDataV1,
@@ -35,6 +36,13 @@ export default function App() {
   const [runSummary, setRunSummary] = useState<RunSummaryStats | null>(null);
   const [hasSave, setHasSave] = useState(false);
   const [debugInvincible, setDebugInvincible] = useState(false);
+  const meterListenersRef = useRef<Set<(meters: HudMeterSnapshot) => void>>(new Set());
+  const subscribeMeters = useCallback((listener: (meters: HudMeterSnapshot) => void) => {
+    meterListenersRef.current.add(listener);
+    return () => {
+      meterListenersRef.current.delete(listener);
+    };
+  }, []);
 
   useEffect(() => {
     const engine = new AshenEngine({
@@ -46,6 +54,9 @@ export default function App() {
         }
       },
       onHudChange: (snapshot) => setHud(snapshot),
+      onMeterTick: (meters) => {
+        meterListenersRef.current.forEach((fn) => fn(meters));
+      },
       onDialogue: (payload) => setDialogue(payload),
       onRunSummary: (summary) => setRunSummary(summary),
       onSaveChanged: (updated) => {
@@ -63,6 +74,7 @@ export default function App() {
         setVendorMode(vendor);
         engine.setScreen('vendor');
       },
+      onPhotoModeChange: (active) => setPhotoMode(active),
     });
     engineRef.current = engine;
     setSave(engine.getSaveSnapshot());
@@ -100,6 +112,12 @@ export default function App() {
         : null,
     [currentSave]
   );
+
+  const uiScale = currentSave?.settings.uiScale ?? 1.0;
+
+  useEffect(() => {
+    document.documentElement.style.setProperty('--ui-scale', String(uiScale));
+  }, [uiScale]);
 
   const handleStartOrContinue = () => {
     const eng = engineRef.current;
@@ -189,9 +207,10 @@ export default function App() {
       {screen === 'playing' && hud && currentSave && (
         <GameHud
           hud={hud}
+          subscribeMeters={subscribeMeters}
           muted={currentSave.settings.muted}
           photoMode={photoMode}
-          onExitPhotoMode={() => setPhotoMode(false)}
+          onExitPhotoMode={() => engineRef.current?.setPhotoMode(false)}
           onToggleMute={() =>
             engineRef.current?.updateSettings({ muted: !currentSave.settings.muted })
           }
@@ -249,16 +268,15 @@ export default function App() {
           hud={hud}
           debugInvincible={debugInvincible}
           onResume={() => engineRef.current?.setScreen('playing')}
-          onRestartAtShrine={() => engineRef.current?.respawnAtShrine()}
-          onReturnTitle={() => engineRef.current?.setScreen('title')}
+          onRestartAtShrine={() => engineRef.current?.respawnAtShrineFromPause()}
+          onReturnTitle={() => engineRef.current?.abandonToTitle()}
           onEquipItem={(id) => engineRef.current?.equipItem(id)}
           onUnlockSkill={(id) => engineRef.current?.unlockSkillNode(id)}
           onUpdateSettings={(p) => engineRef.current?.updateSettings(p)}
           onToggleSkipTutorial={(skip) => engineRef.current?.setSkipTutorialPreferred(skip)}
           onSkipTutorialNow={() => engineRef.current?.skipTutorialNow()}
           onEnterPhotoMode={() => {
-            setPhotoMode(true);
-            engineRef.current?.setScreen('playing');
+            engineRef.current?.setPhotoMode(true);
           }}
           onDebugTeleport={(z) => engineRef.current?.debugTeleport(z)}
           onDebugSpawnEnemy={(t) => engineRef.current?.debugSpawnEnemy(t)}
